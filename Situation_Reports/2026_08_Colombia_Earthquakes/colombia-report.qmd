@@ -2,7 +2,7 @@
 title: "Colombia Earthquakes: Facebook Data Situation Report"
 subtitle: |
   [NSF AI-SDM](https://www.cmu.edu/ai-sdm/) and Meta AI for Good\
-  Report Date: August 19, 2026 · Latest Data: August 18, 2026
+  Report Date: November 30, 2026 · Latest Data: August 18, 2026
 author:
   - Nikita Jayaprakash
   - Selina Carter
@@ -28,63 +28,95 @@ execute:
 # Disaster Manager Brief - Colombia Earthquakes
 
 ```{r, warning = F, echo = F}
+# Install once with: remotes::install_github("nikita-jaya/disasterMaps")
+library(disasterMaps)
 library(tidyverse)
 library(sf)
-library(lubridate)
-library(gganimate)
-library(ggforce)
-library(ggspatial)
-library(maptiles)
-library(quadkeyr)
-library(prettymapr)
 library(patchwork)
 
-env <- new.env()
-env$re_run_cleaning <- FALSE
+# Replaces `here::i_am("data-cleaning.R")` from the old sourced script, so
+# load_population() resolves "fb_pop_crisis_bing_tiles" from this folder.
+here::i_am("colombia-report.qmd")
 
-source("data-cleaning.R", local = env)
-attach(env)
+re_run_cleaning <- FALSE
+tzone <- "America/Bogota"   # format_time() used to hard-code Colombia time
+
+# NOTE: the package caches a DIFFERENT object than the old script did
+# (tiles.Rds is now already in EPSG:3857 with renamed columns), so it uses its
+# own cache folder rather than reading the old tiles.Rds / fb_data_bing.Rds.
+cache_dir <- "rds_disasterMaps"
+
+# The package's plotting functions read these from the global environment:
+# tiles_3857, lon_limits, lat_limits (and first_ds/latest_ds etc. as defaults
+# in shared_limits()).
+tiles_3857 <- load_population(
+  path_parts = "fb_pop_crisis_bing_tiles",
+  re_run = re_run_cleaning,
+  cache_dir = cache_dir
+)
+
+w <- compute_windows(tiles_3857, tzone)
+attach(w)   # first_ds, first_hour, latest_ds, latest_hour, first_label, latest_label
+
+# Plain (non-sf) copy of the tile attributes for the summary tables below.
+# Replaces the old `fb_data_bing`; the two metric columns carry the package's
+# renamed headers.
+pop_df <- sf::st_drop_geometry(tiles_3857) |>
+  rename(n_difference = `Difference between baseline and crisis`,
+         n_crisis     = `# Users During Crisis`)
+
 pop_zoom <- 6
 ```
 
 ```{r}
 lon_limits = c(-77, -72)
 lat_limits = c(4, 8)
-usgs_url <- paste0(
-          "https://earthquake.usgs.gov/fdsnws/event/1/query?",
-          "format=geojson",
-          "&starttime=", Sys.Date() - 17,
-          "&endtime=", Sys.Date(),
-          "&minlatitude=", lat_limits[1],
-          "&maxlatitude=", lat_limits[2],
-          "&minlongitude=", lon_limits[1],
-          "&maxlongitude=", lon_limits[2],
-          "&minmagnitude=2.5"
-        )
-earthquakes <- st_read(usgs_url, quiet = TRUE) |>
-          st_transform(3857)|>
-          mutate(
-            datetime = as.POSIXct(
-              time / 1000,
-              origin = "1970-01-01",
-              tz = "UTC"
-            ),
-            datetime_pst = format(
-              datetime,
-              tz = "America/Los_Angeles"
-            )
-          ) |>
-          arrange(datetime) |>
-          mutate(eq_order = LETTERS[row_number()])
-.eq_limits <- shared_eq_limits(
+
+# The original queried Sys.Date() - 17 .. Sys.Date(), which only worked on the
+# report date (Aug 19, 2026). Fixed dates reproduce that same window.
+eq_start_date <- as.Date("2026-08-10")
+eq_end_date   <- as.Date("2026-08-24")
+
+earthquakes <- fetch_earthquakes(
   lon_limits = lon_limits,
-  lat_limits = lat_limits
+  lat_limits = lat_limits,
+  start_date = eq_start_date,
+  end_date   = eq_end_date,
+  min_magnitude = 2.5
 )
+
+# One magnitude scale for every map (was shared_eq_limits(); same query, so
+# take the range of the already-downloaded quakes instead of downloading twice).
+.eq_limits <- range(earthquakes$mag, na.rm = TRUE)
+
+# The old population_plot() showed only quakes from Aug 9 00:00 (Pacific) up to
+# the start of the plotted window. The package doesn't filter per window, so
+# each panel is passed its own pre-filtered set via `earthquakes =`.
+eq_cutoff_start <- as.POSIXct("2026-08-10 00:00", tz = "America/Los_Angeles")
+
+eq_first <- earthquakes |>
+  filter(datetime >= eq_cutoff_start,
+         datetime <= as.POSIXct(paste(first_ds, "08:00"), tz = "America/Los_Angeles"))
+eq_aug11 <- earthquakes |>
+  filter(datetime >= eq_cutoff_start,
+         datetime <= as.POSIXct("2026-08-11 16:00", tz = "America/Los_Angeles"))
+eq_aug13 <- earthquakes |>
+  filter(datetime >= eq_cutoff_start,
+         datetime <= as.POSIXct("2026-08-13 08:00", tz = "America/Los_Angeles"))
+eq_aug16 <- earthquakes |>
+  filter(datetime >= eq_cutoff_start,
+         datetime <= as.POSIXct("2026-08-16 00:00", tz = "America/Los_Angeles"))
+eq_latest <- earthquakes |>
+  filter(datetime >= eq_cutoff_start,
+         datetime <= as.POSIXct(
+           paste(latest_ds, sub("(\\d{2})(\\d{2})", "\\1:\\2", latest_hour)),
+           tz = "America/Los_Angeles"))
+
 ## looking at bing tiles with around Manizales/Pereira
-exodus_table_Manizales = fb_data_bing |>
+exodus_table_Manizales = pop_df |>
   filter(ds == first_ds,
          hour == "0800",
-         
+
          between(latitude, 4.7684396, 4.869044), #Found coordinates on Google Earth
          between(longitude, -75.775019, -75.643922)) |>
 
@@ -97,10 +129,10 @@ area_mani = 2.4*2.4*nrow(exodus_table_Manizales)
 
 
 ## looking at bing tiles with around Medellin
-influx_table_Medellin = fb_data_bing |>
+influx_table_Medellin = pop_df |>
   filter(ds == first_ds,
          hour == "0800",
-         
+
          between(latitude, 6.1729730, 6.3796606), #Found coordinates on Google Earth
          between(longitude, -75.643922, -75.5187122)) |>
 
@@ -124,9 +156,9 @@ area_medellin = 2.4*2.4*nrow(influx_table_Medellin)
 
 * $\underline{\text{Medellin}}$:  On Aug. 10, there is a general influx of Facebook users to **Medellin** relative to a 90-day baseline (@fig-medellin_diff).
 
-  * On Aug 10, there was a net influx of Facebook users in this area:  a total of `r influx_medellin` more users *entered* the area relative to a prior 90-day baseline, corresponding to an area of roughly `r area_medellin` square kilometers. 
+  * On Aug 10, there was a net influx of Facebook users in this area:  a total of `r influx_medellin` more users *entered* the area relative to a prior 90-day baseline, corresponding to an area of roughly `r area_medellin` square kilometers.
 
-* $\underline{\text{Piedecuesta}}$: On Aug. 15, a 4.2-magnitude earthquake caused a patchwork of user influx and exodus across the area, relative to a 90-day baseline (@fig-pied_diff). 
+* $\underline{\text{Piedecuesta}}$: On Aug. 15, a 4.2-magnitude earthquake caused a patchwork of user influx and exodus across the area, relative to a 90-day baseline (@fig-pied_diff).
 
 ```{r}
 #| output: true
@@ -144,7 +176,7 @@ earthquakes_final <- earthquakes |>
          Magnitude = mag,
          `Local Time of Earthquake` = datetime_colombia,
          Label = eq_order)
-  
+
 knitr::kable(earthquakes_final, digits = 1)
 ```
 
@@ -156,7 +188,7 @@ This report focuses on earthquakes in Colombia and population movements in the s
 
 2. There was also a moderate earthquake of magnitude 4.2 near Piedecuesta on August 15th. This area has a many points of inflow and outflow, with some notably high levels of inflow near Villanueva, Santander and Covarachia, Boyaca (@fig-pied_diff).
 
-3. We note that population differences (relative to a prior 90-day baseline level) do not imply large/small raw population counts present in each city. These can remain high throughout the crises (@fig-counts). 
+3. We note that population differences (relative to a prior 90-day baseline level) do not imply large/small raw population counts present in each city. These can remain high throughout the crises (@fig-counts).
 
 
 ## 1. Per-tile user population: Difference in crisis window vs. pre-crisis baseline
@@ -164,9 +196,7 @@ This report focuses on earthquakes in Colombia and population movements in the s
 
 The difference maps below plot (crisis − baseline) per tile, with epicenters marked in circles. The strongest exodus is in the Dosquebradas metro region, while there is a net influx in Medellin.
 
-On Aug. 10 (first day of available data), people movements were more acute compared the following days. This indicates that people movements are starting to wane as aftershocks continued - but not yet reverting to pre-earthquake levels (vs. a prior 90-day baseline).
-
-We focus here on the days immediately following the earthquakes; please note the lastest data, zoomed out, in the Appendix (@fig-full).
+On Aug. 10 (first day of available data), people movements were more acute compared the following days. This indicates that people movements are starting to wane as aftershocks continued - but not yet reverting to pre-earthquake levels (vs. a prior 90-day baseline). We focus here on the days immediately following the earthquakes; please note the lastest data, zoomed out, in the Appendix (@fig-full).
 
 
 #### Earthquakes near San Jose del Palmar, Colombia
@@ -183,10 +213,12 @@ People movements are most intense in near the city of **Dosquebradas** (@fig-SJP
 #| fig-cap: "Difference (crisis − baseline) per tile; left = first window, right = latest. Shared symmetric scale + one combined legend. Blue = fewer than baseline (exodus), red = more (influx), grey = NA."
 lon_limits = c(-77, -74)
 lat_limits = c(4, 7)
-.dl <- shared_limits("Difference between baseline and crisis", 
-                     symmetric = TRUE, hour1 = "0800")
+.dl <- shared_limits("Difference between baseline and crisis",
+                     symmetric = TRUE,
+                     ds1 = first_ds,  hour1 = "0800",
+                     ds2 = latest_ds, hour2 = latest_hour)
 x_point <- st_as_sf(
-  data.frame(longitude = c(-75.6718, -75.59), 
+  data.frame(longitude = c(-75.6718, -75.59),
              latitude = c(4.8364, 6.23),
              label = c("Dosquebradas", "Medellin")),
   coords = c("longitude", "latitude"),
@@ -198,28 +230,39 @@ label_angles <- c(
   "Medellin" = 45
 )
 
-(population_plot_n_difference(first_ds, "0800", 
-                              fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom, 
-                              labels = x_point,
-                              label_angles = label_angles) | population_plot_n_difference("2026-08-11", "1600", 
-                                                                                          fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom, 
-                              labels = x_point, 
-                              label_angles = label_angles) | population_plot_n_difference("2026-08-13", "0800", 
-                                                                                          fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom, 
-                              labels = x_point,
-                              label_angles = label_angles)) +
+(population_plot_n_difference(first_ds, "0800",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_first,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles) |
+ population_plot_n_difference("2026-08-11", "1600",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_aug11,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles) |
+ population_plot_n_difference("2026-08-13", "0800",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_aug13,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles)) +
   patchwork::plot_layout(guides = "collect") & ggplot2::theme(legend.position = "bottom")
 ```
 
@@ -233,10 +276,12 @@ label_angles <- c(
 #| fig-cap: "Difference (crisis − baseline) per tile; left = first window, right = latest. Shared symmetric scale + one combined legend. Blue = fewer than baseline (exodus), red = more (influx), grey = NA."
 lon_limits = c(-76.7, -75.3)
 lat_limits = c(4.5, 5.5)
-.dl <- shared_limits("Difference between baseline and crisis", 
-                     symmetric = TRUE, hour1 = "0800")
+.dl <- shared_limits("Difference between baseline and crisis",
+                     symmetric = TRUE,
+                     ds1 = first_ds,  hour1 = "0800",
+                     ds2 = latest_ds, hour2 = latest_hour)
 x_point <- st_as_sf(
-  data.frame(longitude = c(-75.6718), 
+  data.frame(longitude = c(-75.6718),
              latitude = c(4.8364),
              label = c("Dosquebradas")),
   coords = c("longitude", "latitude"),
@@ -246,35 +291,46 @@ x_point <- st_as_sf(
 label_angles <- c("Dosquebradas" = -45)
 
 pop_zoom <- 7
-(population_plot_n_difference(first_ds, "0800", 
-                              fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom, 
-                              labels = x_point,
-                              label_angles = label_angles) | population_plot_n_difference("2026-08-11", "1600", 
-                                                                                          fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom,
-                              labels = x_point,
-                              label_angles = label_angles) | population_plot_n_difference("2026-08-13", "0800", 
-                                                                                          fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom,
-                              labels = x_point,
-                              label_angles = label_angles)) +
+(population_plot_n_difference(first_ds, "0800",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_first,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles) |
+ population_plot_n_difference("2026-08-11", "1600",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_aug11,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles) |
+ population_plot_n_difference("2026-08-13", "0800",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_aug13,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles)) +
   patchwork::plot_layout(guides = "collect") & ggplot2::theme(legend.position = "bottom")
 ```
- 
+
 ```{r}
 #| output: false
 ## looking at top 10 bing tiles with most exodus
-fb_data_bing |>
+pop_df |>
   filter(ds == first_ds,
          hour == "0800",
          between(latitude, lat_limits[1], lat_limits[2]),
@@ -295,7 +351,7 @@ fb_data_bing |>
 lon_limits = c(-77, -74)
 lat_limits = c(5.5, 7)
 x_point <- st_as_sf(
-  data.frame(longitude = c(-75.59), 
+  data.frame(longitude = c(-75.59),
              latitude = c(6.23),
              label = c("Medellin")),
   coords = c("longitude", "latitude"),
@@ -303,31 +359,44 @@ x_point <- st_as_sf(
 ) |>
   st_transform(3857)
 label_angles <- c("Medellin" = -45)
-.dl <- shared_limits("Difference between baseline and crisis", 
-                     symmetric = TRUE, hour1 = "0800")
+.dl <- shared_limits("Difference between baseline and crisis",
+                     symmetric = TRUE,
+                     ds1 = first_ds,  hour1 = "0800",
+                     ds2 = latest_ds, hour2 = latest_hour)
 pop_zoom <- 7
-(population_plot_n_difference(first_ds, "0800", 
-                              fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom,
-                              labels = x_point,
-                              label_angles = label_angles) | population_plot_n_difference("2026-08-11", "1600", 
-                                                                                          fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom, 
-                              labels = x_point,
-                              label_angles = label_angles) | population_plot_n_difference("2026-08-13", "0800", 
-                                                                                          fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, 
-                              lat_limits = lat_limits, 
-                              zoom = pop_zoom, 
-                              labels = x_point,
-                              label_angles = label_angles)) +
+(population_plot_n_difference(first_ds, "0800",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_first,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles) |
+ population_plot_n_difference("2026-08-11", "1600",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_aug11,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles) |
+ population_plot_n_difference("2026-08-13", "0800",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_aug13,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles)) +
   patchwork::plot_layout(guides = "collect") & ggplot2::theme(legend.position = "bottom")
 ```
 
@@ -336,7 +405,7 @@ pop_zoom <- 7
 ```{r}
 #| output: false
 ## looking at top 10 bing tiles with most inflow
-fb_data_bing |>
+pop_df |>
   filter(ds == first_ds,
          hour == "0800",
          between(latitude, lat_limits[1], lat_limits[2]),
@@ -350,7 +419,7 @@ fb_data_bing |>
 
 #### Earthquakes near Piedecuesta, Colombia
 
-On Aug. 15, a 4.2-magnitude earthquake caused a patchwork of user influx and exodus across the area, relative to a 90-day baseline (@fig-pied_diff). 
+On Aug. 15, a 4.2-magnitude earthquake caused a patchwork of user influx and exodus across the area, relative to a 90-day baseline (@fig-pied_diff).
 
 ```{r}
 #| output: true
@@ -362,7 +431,7 @@ On Aug. 15, a 4.2-magnitude earthquake caused a patchwork of user influx and exo
 lon_limits = c(-75, -72)
 lat_limits = c(6,8)
 x_point <- st_as_sf(
-  data.frame(longitude = c( -72.69653, -73.17993), 
+  data.frame(longitude = c( -72.69653, -73.17993),
              latitude = c( 6.522730, 6.675519),
              label = c("Covarachía", "Villanueva")),
   coords = c("longitude", "latitude"),
@@ -374,11 +443,17 @@ label_angles <- c(
   "Villanueva" = -45
 )
 pop_zoom <- 8
+# NOTE: the original defined label_angles here but never passed it (arrows
+# pointed straight up). It is passed now; delete the line to match the old map.
 population_plot_n_difference("2026-08-16", "0000",
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, lat_limits = lat_limits, 
-                              zoom = pop_zoom,
-                             labels = x_point) +
+                             tzone = tzone,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_aug16,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits, lat_limits = lat_limits,
+                             zoom = pop_zoom,
+                             labels = x_point,
+                             label_angles = label_angles) +
   ggplot2::theme(legend.position = "right")
 ```
 
@@ -387,7 +462,7 @@ population_plot_n_difference("2026-08-16", "0000",
 #| output: false
 ## looking at top 10 bing tiles with most inflow
 #NOTE: 2nd row is Covarachía,Boyaca and 3rd row is Villanueva, Santander
-fb_data_bing |>
+pop_df |>
   filter(ds == "2026-08-16",
          hour == "0000",
          between(latitude, lat_limits[1], lat_limits[2]),
@@ -401,7 +476,7 @@ fb_data_bing |>
 #| output: false
 ## looking at top 10 bing tiles with most inflow
 
-fb_data_bing |>
+pop_df |>
   filter(ds == "2026-08-16",
          hour == "0000",
          between(latitude, lat_limits[1], lat_limits[2]),
@@ -427,10 +502,13 @@ Raw users per tile given latest data (red = more, blue = fewer) indicate that th
 lon_limits = c(-79, -71)
 lat_limits = c(4, 8)
 pop_zoom <- 6
- population_plot_n_crisis(latest_ds, latest_hour, 
-                          #fill_limits = .cl,
-                          eq_limits = .eq_limits,
-                          lon_limits = lon_limits, lat_limits = lat_limits, zoom = pop_zoom)+
+population_plot_n_crisis(latest_ds, latest_hour,
+                         tzone = tzone,
+                         #fill_limits = .cl,
+                         disaster_type = "earthquake",
+                         earthquakes = eq_latest,
+                         disaster_limits = .eq_limits,
+                         lon_limits = lon_limits, lat_limits = lat_limits, zoom = pop_zoom) +
   ggplot2::theme(legend.position = "right")
 ```
 
@@ -469,17 +547,28 @@ As of this report the latest **population** window is `r latest_label`. Populati
 #| fig-cap: "Difference (crisis − baseline) per tile; left = first window, right = latest. Shared symmetric scale + one combined legend. Blue = fewer than baseline (exodus), red = more (influx), grey = NA."
 lon_limits = c(-79, -71)
 lat_limits = c(4, 8)
-.dl <- shared_limits("Difference between baseline and crisis", 
-                     symmetric = TRUE, hour1 = "0800")
-(population_plot_n_difference(first_ds, "0800", 
-                              fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, lat_limits = lat_limits, 
-                              zoom = pop_zoom) |
- population_plot_n_difference(latest_ds, latest_hour, fill_limits = .dl,
-                              eq_limits = .eq_limits,
-                              lon_limits = lon_limits, lat_limits = lat_limits, 
-                              zoom = pop_zoom)) +
+.dl <- shared_limits("Difference between baseline and crisis",
+                     symmetric = TRUE,
+                     ds1 = first_ds,  hour1 = "0800",
+                     ds2 = latest_ds, hour2 = latest_hour)
+(population_plot_n_difference(first_ds, "0800",
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_first,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom) |
+ population_plot_n_difference(latest_ds, latest_hour,
+                             tzone = tzone,
+                             fill_limits = .dl,
+                             disaster_type = "earthquake",
+                             earthquakes = eq_latest,
+                             disaster_limits = .eq_limits,
+                             lon_limits = lon_limits,
+                             lat_limits = lat_limits,
+                             zoom = pop_zoom)) +
   patchwork::plot_layout(guides = "collect") & ggplot2::theme(legend.position = "bottom")
 ```
 
