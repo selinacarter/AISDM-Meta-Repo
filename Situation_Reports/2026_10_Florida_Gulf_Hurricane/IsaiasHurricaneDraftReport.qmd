@@ -2,7 +2,7 @@
 title: "Hurricane Isaias: Facebook Data Situation Report"
 subtitle: |
   [NSF AI-SDM](https://www.cmu.edu/ai-sdm/) and Meta AI for Good\
-  Report Date: October 15, 2026 · Latest Data: October 14, 2026
+  Report Date: October 31, 2026 · Latest Data: October 21, 2026
 authors:
   - "Bruck Setu\u2003\u2003\u2003\u2003Snehil Rayal\u2003\u2003\u2003\u2003Nikita Jayaprakash\u2003\u2003\u2003\u2003Selina Carter"
 bibliography: references.bib
@@ -12,17 +12,30 @@ format:
     papersize: us-letter
     margin: { x: 1.5cm, y: 1.5cm }
     fontsize: 10pt
+    mainfont: "Arial"
     keep-typ: true
     fig-format: png
     fig-dpi: 300
+    include-in-header:
+      - text: |
+          #show figure.caption: it => [
+            #strong[#it.supplement #context it.counter.display(it.numbering):] #it.body
+          ]
+          #show link: it => {
+            if type(it.dest) == str {
+              it
+            } else {
+              set text(fill: rgb("#1a56a0"))
+              it
+            }
+          }
+          #show ref: set text(fill: rgb("#1a56a0"))
 execute:
   echo: false
   warning: false
   message: false
   output: true
 ---
-
-# Disaster Manager Brief - Hurricane Isaias, Florida Gulf Coast
 
 ```{r setup}
 library(tidyverse)
@@ -76,6 +89,13 @@ source(
 )
 
 diff_fill_limits <- c(-1000, 1000)
+
+time_labels <- function(x) {
+  d       <- as.Date(format(x, "%Y-%m-%d"))
+  new_day <- c(TRUE, d[-1] != d[-length(d)])
+  tm      <- sub("^0", "", format(x, "%I %p"))
+  ifelse(new_day, paste0(format(x, "%b %d"), ", ", tm), tm)
+}
 ```
 
 ```{r setup-data}
@@ -188,11 +208,11 @@ city_ts <- site_population_timeseries(
   filter(
     window_time >= ymd_hm(
       paste(event_start_ds, event_start_hour),
-      tz = tzone
+      tz = data_tz
     ),
     window_time <= ymd_hm(
       paste(event_end_ds, event_end_hour),
-      tz = tzone
+      tz = data_tz
     )
   )
 
@@ -271,186 +291,22 @@ legend_theme <- ggplot2::theme(
 )
 ```
 
-## Overview
+# Disaster Manager Brief - Hurricane Isaias, Florida Gulf Coast
 
-This report focuses on Hurricane Isaias and population changes along the Florida Gulf Coast and coastal Alabama from **`r first_label` through `r latest_label`**, using Meta's *Facebook Population During Crisis* data. Observations are recorded in eight-hour windows, and each window is compared with a 90-day pre-crisis baseline for the same day of the week. The data represent **Facebook app users** in a given area, not raw population. This analysis focuses on areas where there are more or fewer Facebook users during the crisis than the baseline: four coastal cities (Gulf Shores, AL, Pensacola, FL, Destin, FL, and Panama City Beach, FL) and one inland city, Tuscaloosa, AL.
+**Bottom line:** Facebook users along the Gulf Coast dropped sharply when Hurricane Isaias made landfall (about 12,000 fewer than baseline in Destin at 2am on October 10), users surged inland in Tuscaloosa, and by October 21 most coastal cities had moved back toward baseline.
 
-1. Hurricane Isaias made landfall near Destin, FL, crossing the coast between Pensacola and Panama City Beach, and weakened from a major hurricane to a tropical storm and then a tropical depression as it moved inland toward western Alabama (@fig-regional-context).
-2. All four coastal cities were already **below the 90 day pre-crisis baseline in the first eight-hour window (`r first_label`)** and two of them stayed below it through `r latest_label`, while Gulf Shores, AL and Pensacola, FL made a recovery to above pre-crisis user counts. **Destin had the largest deficit**. (@tbl-places, @fig-ts). **Tuscaloosa showed the opposite pattern**, with an initial influx of Facebook users. (@fig-seq, @fig-ts).
-3. Latest data show that all five cities exhibit signs of returning to their baseline population levels, regardless of whether they experienced an initial population decrease or increase during the crisis (@fig-seq, @fig-ts).
-4. We note that population differences (relative to a 90-day baseline) do not imply large or small raw population counts in each city, and they are not counts of evacuees. The data represent Facebook users with Location Services enabled, not the full resident population. See the Appendix for data caveats.
+**In this report:** [Hurricane Path](#hurricane-path) · [Overview](#overview) · [Key Takeaways](#key-takeaways) · [Population Change Maps](#population-change) ·\ [City Time Series](#city-time-series) · [City\ Level\ User\ Percentage\ Change](#city-level-percentage)
 
-<!-- ## Key Takeaways -->
-
-<!-- * **Overall pattern:** The pattern is the movement of Facebook users from coastal cities like Gulf Shores, Pensacola, Destin, and Panama City toward inland cities like Tuscaloosa, which initially experienced a growing influx of Facebook users. -->
-
-<!-- * **Gulf Coast (Gulf Shores, Pensacola, Destin, Panama City Beach):** In the first window (Oct. 10, 12am CDT), all four coastal cities were already below the 90-day baseline of net Facebook users (Table 1, Figure 3). -->
-<!--   * **Destin, FL**, where the hurricane made landfall, had the largest deficit of the four cities: 11,966 fewer users than baseline on Oct. 10 at 12am, deepening to 12,977 fewer users 8 hours later, then easing back to 3,208 fewer users by 4pm on Oct. 12th at 4pm (Figure 3). -->
-<!--   * **Panama City Beach, FL** was 8,827 users below baseline on Oct. 10 at 12am, 9,709 users below 8 hours later, and 1,371 users below on Oct. 12th at 4pm. -->
-<!--   * **Gulf Shores, AL** was 7,681 users below baseline on Oct. 10 at 12am, 8,625 below 8 hours later, and 471 below on Oct. 12th at 4pm. -->
-<!--   * **Pensacola, FL** had the smallest deficit of Facebook users and was the only coastal city whose deficit narrowed steadily: 7,352 users below baseline on Oct. 10 at 12am, 6,884 users below 8 hours later, and 540 users below on Oct. 12th at 4pm. -->
-<!--   * Destin, Panama City Beach, and Gulf Shores had their largest user deficits at 8am on Oct. 10th and partially recovered by 4pm on Oct. 12th. None of the four cities have returned to the 90-day baseline. -->
-
-<!-- * **Tuscaloosa, AL:** This west-central Alabama city shows a growing net influx of Facebook users relative to the 90-day baseline (Figure 2, Figure 3). -->
-<!--   * Net users rose from +3,496 on Oct. 10 at 12am (Table 1) to +8,715 8 hours later, but regressed back to +1,045 by 4pm on Oct. 12th (Figure 3). -->
-
-## Key Takeaways
-
-**Overall pattern:** The pattern is the movement of Facebook users from coastal cities like Gulf Shores, Pensacola, Destin, and Panama City toward inland cities like Tuscaloosa, which initially experienced a growing influx of Facebook users.
-
-```{=typst}
-#pad(x: -1cm)[
-```
-
-```{r}
-#| label: tbl-key-takeaways
-#| tbl-cap: "Summary of Facebook-user population changes relative to the 90-day baseline during Hurricane Isaias."
-#| tbl-colwidths: [18, 16, 15, 15, 36]
-
-key_takeaways <- tibble(
-  Location = c(
-    "Destin, FL",
-    "Panama City Beach, FL",
-    "Gulf Shores, AL",
-    "Pensacola, FL",
-    "Tuscaloosa, AL"
-  ),
-  `Oct. 10, 12 AM CDT` = c(
-    "-11,966",
-    "-8,827",
-    "-7,681",
-    "-7,352",
-    "+3,496"
-  ),
-  `Oct. 10, 4 PM CDT` = c(
-    "-10,540",
-    "-8,890",
-    "-7,770",
-    "-6,045",
-    "+13,176"
-  ),
-  `Oct. 14, 4 PM CDT` = c(
-    "-1,675",
-    "-841",
-    "+206",
-    "+609",
-    "+963"
-  ),
-  `Takeaway` = c(
-    "Largest coastal deficit; substantial recovery by October 14.",
-    "Deficit initially deepened before narrowing considerably.",
-    "Deficit initially deepened, followed by a return to higher user count than the baseline.",
-    "Smallest initial coastal deficit; also returned to higher user count than the baseline.",
-    "Initial influx increased before declining toward baseline."
-  )
-)
-
-key_takeaways |>
-  gt::gt() |>
-  gt::tab_spanner(
-    label = "Net Change in Facebook Users",
-    columns = 2:4
-  ) |>
-  gt::cols_width(
-    Location ~ gt::pct(18),
-    `Oct. 10, 12 AM CDT` ~ gt::pct(16),
-    `Oct. 10, 4 PM CDT` ~ gt::pct(15),
-    `Oct. 14, 4 PM CDT` ~ gt::pct(15),
-    Takeaway ~ gt::pct(36)
-  ) |>
-  gt::cols_align(
-    align = "center",
-    columns = 2:4
-  ) |>
-  gt::cols_align(
-    align = "left",
-    columns = c(1, 5)
-  ) |>
-  gt::opt_table_lines(
-    extent = "none"
-  ) |>
-  gt::tab_options(
-    table.width = gt::pct(100),
-    table.font.names = "Times New Roman",
-    table.font.size = gt::px(12),
-    column_labels.font.size = gt::px(12),
-    column_labels.font.weight = "normal",
-    data_row.padding = gt::px(2),
-    column_labels.padding = gt::px(3),
-    column_labels.border.bottom.style = "solid",
-    column_labels.border.bottom.width = gt::px(1),
-    column_labels.border.bottom.color = "black"
-  )
-```
-
-```{=typst}
-]
-```
-
-*Note.* Values represent the net change in Facebook users (crisis − baseline), not the total population or number of evacuees. Negative values indicate fewer users than baseline; positive values indicate more users. All times are CDT. See @fig-seq and @fig-ts for the spatial and full temporal patterns.
-
-
-
-{{< pagebreak >}}
-
-## 1. Hurricane Path
+## 1. Hurricane Path {#hurricane-path} 
 
 This regional view is shown at **`r context_label`**. The map provides broader context for the storm's observed approach and the official forecast available at that point in the event.
 
 ```{r}
-#| label: tbl-places
-#| tbl-cap: "Cities used in the Hurricane Isaias analysis and Facebook user change during the first available window after landfall."
-
-# U.S. Census Bureau, 2025 population estimates
-census_population <- tibble(
-  place = c(
-    "Gulf Shores",
-    "Pensacola",
-    "Destin",
-    "Panama City Beach",
-    "Tuscaloosa"
-  ),
-  population_2025 = c(
-    17394,
-    53817,
-    14046,
-    20375,
-    114316
-  )
-)
-
-places |>
-  left_join(
-    census_population,
-    by = "place"
-  ) |>
-  transmute(
-    Place = case_when(
-      place %in% c("Gulf Shores", "Tuscaloosa") ~
-        paste0(place, ", AL"),
-      place %in% c("Pensacola", "Destin", "Panama City Beach") ~
-        paste0(place, ", FL"),
-      TRUE ~ place
-    ),
-    Role = role,
-    `Population (2025 est.)` = population_2025,
-    `Net change in Facebook users` = round(net_users)
-  ) |>
-  knitr::kable(
-    digits = 0,
-    align = c("l", "l", "r", "r"),
-    format.args = list(
-      big.mark = ","
-    )
-  )
-```
-
-```{r}
 #| label: fig-regional-context
 #| fig-width: 7.3
-#| fig-height: 6.2
-#| out-width: "100%"
-#| fig-cap: "Regional Gulf Coast view of Hurricane Isaias. The observed track is shown with circular intensity markers, while the official forecast is represented by a red dashed path and diamond markers. Storm positions, maximum sustained wind speeds, and intensity classifications are derived from the NOAA National Hurricane Center (NHC) Automated Tropical Cyclone Forecasting (ATCF) best-track and official forecast datasets. User counts are differences from a 90-day pre-crisis baseline: red means fewer users, green means more users"
+#| fig-height: 5.4
+#| out-width: "90%"
+#| fig-cap: "Regional Gulf Coast view of Hurricane Isaias. The observed track is shown with circular intensity markers, while the official forecast (as of Oct 10 at approximately 2am CDT) is represented by a red dashed path and diamond markers. Storm positions, maximum sustained wind speeds, and intensity classifications are derived from the NOAA National Hurricane Center (NHC) Automated Tropical Cyclone Forecasting (ATCF) best-track and official forecast datasets. User counts are differences from a 90-day pre-crisis baseline: red means fewer users, green means more users."
 
 context_fill_limits <- c(-1000, 1000)
 
@@ -498,16 +354,173 @@ theme(
 )
 ```
 
-## 2. Population change through the crisis
+{{< pagebreak >}}
 
-**Dark red = fewer users than baseline; dark green = more users than baseline; white = little/no net change; grey = privacy-threshold / missing data.** The three panels below show the beginning, time point of interest, and end of the Hurricane Isaias population-data period using the same population-change scale. This allows changes in the spatial pattern to be compared directly across time.
+## Overview {#overview}
+
+This report covers Hurricane Isaias and changes in Facebook users along the Florida Gulf Coast and coastal Alabama from **`r first_label` through `r latest_label`**, in eight-hour windows compared with a 90-day pre-crisis baseline for the same day of the week. Counts are **Facebook users with Location Services on**, not total population or evacuees. The analysis focuses on four coastal cities (Gulf Shores, AL; Pensacola, FL; Destin, FL; Panama City Beach, FL) and one inland city (Tuscaloosa, AL).
+
+1. Hurricane Isaias made landfall near Destin, FL, around 8:30pm CDT, October 9. It weakened from a major hurricane to a tropical storm and then a tropical depression as it moved inland toward western Alabama (@fig-regional-context).
+2. All four coastal cities were already **below the 90 day pre-crisis baseline in the first eight-hour window (`r first_label`)** and three were still below it by `r latest_label`, while Pensacola, FL made a recovery to above pre-crisis user counts. **Destin had the largest deficit**. (@tbl-places, @fig-ts). **Tuscaloosa showed the opposite pattern**, with an initial influx of Facebook users. (@fig-seq, @fig-ts) partly due to major sports event.
+3. Latest data (October 21, 2026 6pm CDT) show that the cities have moved back toward their baseline levels but not uniformly. Pensacola and Tuscaloosa are slightly above baseline, while Destin, Panama City Beach, and Gulf Shores remain below it, albeit with smaller deficits than those observed at the outset. (@fig-seq, @fig-ts).
+4. We note that population differences (relative to a 90-day baseline) do not imply large or small raw population counts in each city, and they are not counts of evacuees.
+
+
+```{r}
+#| label: tbl-places
+#| tbl-cap: "Cities analyzed, chosen by population (2025) and significant change in user count relative to the 90-day baseline."
+
+census_population <- tibble(
+  place = c("Destin", "Panama City Beach", "Gulf Shores", "Pensacola", "Tuscaloosa"),
+  population_2025 = c(14046, 20375, 17394, 53817, 114316)
+)
+
+places |>
+  left_join(census_population, by = "place") |>
+  mutate(place = factor(place, levels = c(
+    "Destin", "Panama City Beach", "Gulf Shores", "Pensacola", "Tuscaloosa"
+  ))) |>
+  arrange(place) |>
+  transmute(
+    Place = case_when(
+      place %in% c("Gulf Shores", "Tuscaloosa") ~ paste0(place, ", AL"),
+      place %in% c("Pensacola", "Destin", "Panama City Beach") ~ paste0(place, ", FL"),
+      TRUE ~ as.character(place)
+    ),
+    `Community Type` = role,
+    `Population (2025 est.)` = population_2025
+  ) |>
+  gt::gt() |>
+  gt::fmt_number(columns = 3, decimals = 0, use_seps = TRUE) |>
+  gt::cols_width(
+    Place ~ gt::pct(25),
+    `Community Type` ~ gt::pct(45),
+    `Population (2025 est.)` ~ gt::pct(30)
+  ) |>
+  gt::cols_align(align = "left", columns = 1:2) |>
+  gt::cols_align(align = "right", columns = 3) |>
+  gt::tab_options(
+    table.width = gt::pct(100),
+    table.font.names = "Arial",
+    table.font.size = gt::px(12),
+    column_labels.font.size = gt::px(12),
+    column_labels.font.weight = "bold",
+    column_labels.background.color = "grey90",
+    data_row.padding = gt::px(3),
+    table.border.top.style = "solid",
+    table.border.top.color = "grey40",
+    table.border.bottom.style = "solid",
+    table.border.bottom.color = "grey40",
+    column_labels.border.bottom.style = "solid",
+    column_labels.border.bottom.color = "grey40",
+    table_body.hlines.color = "grey80"
+  )
+```
+
+## Key Takeaways {#key-takeaways}
+
+**Overall pattern:** The pattern suggests the movement of Facebook users from coastal cities like Gulf Shores, Pensacola, Destin, and Panama City toward inland cities like Tuscaloosa.
+
+```{=typst}
+#pad(x: -1cm)[
+```
+
+```{r}
+#| label: tbl-key-takeaways
+#| tbl-cap: "Summary of Facebook-user population changes relative to the 90-day baseline during Hurricane Isaias."
+
+key_takeaways <- tibble(
+  Location = c(
+    "Destin, FL",
+    "Panama City Beach, FL",
+    "Gulf Shores, AL",
+    "Pensacola, FL",
+    "Tuscaloosa, AL"
+  ),
+  `Oct. 10, 2am CDT` = c(-11966, -8827, -7681, -7352,  3496),
+  `Oct. 10, 10am CDT` = c(-12977, -9709, -8625, -6884, 8715),
+  `Oct. 21, 6pm CDT` = c( -2942, -2955, -1956,   671,  1022),
+  Takeaway = c(
+    "Largest coastal deficit; narrowed substantially by Oct. 21 but still below baseline.",
+    "Deficit initially deepened, then narrowed considerably; below baseline on Oct. 21.",
+    "Deficit initially deepened, then narrowed; still below baseline on Oct. 21.",
+    "Smallest initial deficit; above baseline by Oct. 21.",
+    "Initial influx increased, then declined to a small surplus by Oct. 21."
+  )
+)
+
+key_takeaways |>
+  gt::gt() |>
+  gt::tab_spanner(
+    label = "Net Change in Facebook Users",
+    columns = 2:4
+  ) |>
+  gt::fmt_number(
+    columns = 2:4,
+    decimals = 0,
+    use_seps = TRUE,
+    force_sign = TRUE
+  ) |>
+  gt::data_color(
+    columns = 2:4,
+    fn = scales::col_numeric(
+      palette = c("darkred", "white", "darkgreen"),
+      domain  = c(-1, 1) * max(abs(unlist(key_takeaways[, 2:4])))   # symmetric, covers every value
+    ),
+    alpha = 0.7
+  ) |>
+  gt::cols_width(
+    Location ~ gt::pct(18),
+    `Oct. 10, 2am CDT` ~ gt::pct(17),
+    `Oct. 10, 10am CDT` ~ gt::pct(17),
+    `Oct. 21, 6pm CDT` ~ gt::pct(17),
+    Takeaway ~ gt::pct(31)
+  ) |>
+  gt::cols_align(
+    align = "center",
+    columns = 2:4
+  ) |>
+  gt::cols_align(
+    align = "left",
+    columns = c(1, 5)
+  ) |>
+  gt::tab_options(
+    table.width = gt::pct(100),
+    table.font.names = "Arial",
+    table.font.size = gt::px(12),
+    column_labels.font.size = gt::px(12),
+    column_labels.font.weight = "bold",
+    column_labels.background.color = "grey90",
+    data_row.padding = gt::px(3),
+    table.border.top.style = "solid",
+    table.border.top.color = "grey40",
+    table.border.bottom.style = "solid",
+    table.border.bottom.color = "grey40",
+    column_labels.border.bottom.style = "solid",
+    column_labels.border.bottom.color = "grey40",
+    table_body.hlines.color = "grey80",
+    table_body.border.bottom.color = "grey40"
+  )
+```
+
+```{=typst}
+]
+```
+
+*Note.* Values represent the net change in Facebook users (crisis minus baseline), not the total population or number of evacuees (See the [Appendix](#appendix) for data caveats). Negative values indicate fewer users than baseline; positive values indicate more users. All times are CDT. See @fig-seq and @fig-ts for the spatial and full temporal patterns.
+
+{{< pagebreak >}}
+
+## 2. Population change through the crisis {#population-change}
+
+**Dark red = fewer users than baseline; dark green = more users than baseline; white = little/no net change; gray = privacy-threshold / missing data.** The three panels below show the beginning, a time point of interest, and the end of the Hurricane Isaias population-data period using the same population-change scale. Each grid point ("Bing tile") is approximately 1.5 x 1.5 miles.
 
 ```{r}
 #| label: fig-seq
 #| fig-width: 9
-#| fig-height: 7
-#| out-width: "100%"
-#| fig-cap: "Population difference at the start, time point of interest, and end of the Hurricane Isaias data collection period. Rows show zoomed views of  Tuscaloosa, Gulf Shores and Pensacola, and lastly Destin and Panama City Beach. All panels use the same population-change scale."
+#| fig-height: 6.7
+#| out-width: "90%"
+#| fig-cap: "Population difference at the start, a time point of interest, and the end of the Hurricane Isaias data collection period. Rows show zoomed-in views of five cities. All panels use the same population-change scale relative to a pre-crisis 90-day baseline user count. For storm symbology, see the @fig-regional-context legend."
 
 # --------------------------------------------------------------------------
 # Figure 2 city groups
@@ -683,275 +696,170 @@ for (row_i in seq_along(fig2_regions)) {
 
 ### Interpretation
 
-* **User movement.** Dark red tiles along the coast (Gulf Shores, Pensacola, Destin, Panama City Beach) show fewer Facebook users than baseline on October 10th, which suggest users leaving the coast or losing service. 
-* The area around **Destin**, closest city to Hurricane Isaias landfall, shows the largest decline in users relative to baseline (−11,966 users at 12 am on October 10) and was the last of the coastal cities to move back toward baseline. It was still about 1,675 users below baseline at 4pm on October 14 (@fig-seq, @fig-ts).
-* Dark green tiles around **Tuscaloosa** indicate an influx of users relative to baseline. The influx grew from +3,496 users at 12am on October 10 to a peak of +13,176 users at 4pm, October 10 (@fig-seq, @fig-ts). It then fell to +963 users by 4pm October 14. 
-* **Return toward normal.** After the hurricane moves away, both the red and green signals fade toward baseline. 
-* By 4 PM on October 14, population deficits in the coastal cities had narrowed from their October 10 lows, while Tuscaloosa's initial influx had diminished. These trends are reflected in the lighter red coastal tiles and lighter green tiles surrounding Tuscaloosa, indicating a gradual return toward baseline population levels (@fig-seq, @fig-ts). 
-* Both Pensacola and Gulf Shores are the only cities that fully returned to baseline by 4pm on October 14.
+* **User movement.** Dark red tiles along the coast show fewer Facebook users on October 10th, relative to baseline, which suggest users leaving the coast or losing service.
+  * The area around **Destin**, closest city to Hurricane Isaias landfall, shows the largest decline in users relative to baseline (−11,966 users at 2am on October 10). By 6pm on October 21 it had narrowed to about 2,942 users below baseline, similar to Panama City Beach (2,955 users below baseline) (@fig-seq, @fig-ts).
+  * **Pensacola** is the only coastal city above baseline by 6pm on October 21 (+671 users). Gulf Shores (−1,956), Destin (−2,942), and Panama City Beach (−2,955) remained below baseline.
+  * Dark green tiles around **Tuscaloosa** indicate an influx of users relative to baseline. The influx grew from +3,496 users at 2am on October 10 to a peak of +13,176 users at 6pm, October 10 (@fig-seq, @fig-ts). It then fell to +1,022 users by 6pm October 21. Some of this influx was likely due to a major sporting event (a college football game on October 10).
+* **Return toward normal.** After the hurricane moves away, both the red and green signals fade toward baseline.
+  * By 6pm on October 21, population deficits in the coastal cities had narrowed from their October 10 lows, while Tuscaloosa's initial influx had diminished. These trends are reflected in the lighter red coastal tiles and lighter green tiles surrounding Tuscaloosa, indicating a gradual return toward baseline population levels (@fig-seq, @fig-ts).
 
 {{< pagebreak >}}
 
-## 3. Population change in selected city regions
+## 3. Population change in selected city regions {#city-time-series}
 
-The city-level time series summarize the net change in Facebook users relative to baseline within exact **`r site_box_miles` × `r site_box_miles` mile** areas centered on Gulf Shores, AL, Pensacola, FL, Destin, FL, and Panama City Beach, FL and Tuscaloosa, AL. Each 9 × 9 mile area corresponds approximately to a 6 × 6 grid of 1.5-mile Bing tiles, representing roughly 36 tiles per city.
+The city-level time series plot (Figure 3) summarizes the net change in Facebook users relative to baseline within exact **`r site_box_miles` × `r site_box_miles` mile** areas centered on Gulf Shores, AL, Pensacola, FL, Destin, FL, and Panama City Beach, FL and Tuscaloosa, AL. Each 9 × 9 mile area corresponds approximately to a 6 × 6 grid of 1.5-mile Bing tiles, representing roughly 36 tiles per city.
 
 ```{r}
 #| label: fig-ts
 #| fig-width: 7.3
-#| fig-height: 4.8
-#| out-width: "100%"
-#| fig-cap: "Net change in users (crisis − baseline) within exact city-centered square selections, shown in 8-hour intervals."
+#| fig-height: 4.6
+#| out-width: "90%"
+#| fig-cap: "Net change in users (crisis minus baseline) within exact city-centered square selections, shown in 8-hour intervals. For a percent change plot, see @fig-appendix-pct (Appendix)."
 
 library(ggrepel)
 
 # ---- Choose the y-axis -------------------------------------------------
-
 use_percent <- FALSE   # TRUE = % change; FALSE = net users
 
 city_ts_plot <- city_ts |>
   mutate(
     baseline_users = crisis_users - net_users,
     y_val = if (use_percent) {
-      if_else(
-        baseline_users > 0,
-        100 * net_users / baseline_users,
-        NA_real_
-      )
+      if_else(baseline_users > 0, 100 * net_users / baseline_users, NA_real_)
     } else {
       net_users
     },
-    change_direction = if_else(
-      y_val < 0,
-      "Below baseline",
-      "Above baseline"
-    ),
+    change_direction = if_else(y_val < 0, "Below baseline", "Above baseline"),
     city_state = case_when(
       place %in% c("Gulf Shores", "Tuscaloosa") ~ paste0(place, ", AL"),
-      place %in% c("Pensacola", "Destin", "Panama City Beach") ~ paste0(place, ", FL"),
-      TRUE ~ place
+      TRUE ~ paste0(place, ", FL")
     )
   )
 
-y_lab <- if (use_percent) {
-  "% change vs. baseline"
-} else {
-  "Net users vs. baseline"
-}
-
+y_lab   <- if (use_percent) "% change vs. baseline" else "Net users vs. baseline"
 y_scale <- if (use_percent) {
-  scale_y_continuous(
-    labels = scales::label_percent(scale = 1)
-  )
+  scale_y_continuous(labels = scales::label_percent(scale = 1))
 } else {
-  scale_y_continuous(
-    labels = scales::label_comma()
-  )
+  scale_y_continuous(labels = scales::label_comma())
 }
 
-# ---- City symbols ------------------------------------------------------
-
+# ---- City symbols --------------------------------------------------------
 city_shapes <- c(
-  "Gulf Shores" = 16,
-  "Pensacola" = 17,
-  "Destin" = 15,
+  "Gulf Shores"       = 16,
+  "Pensacola"         = 17,
+  "Destin"            = 15,
   "Panama City Beach" = 23,
-  "Tuscaloosa" = 8
+  "Tuscaloosa"        = 8
 )
 
-# ---- Labels at the final time point -----------------------------------
+# ---- X labels: date + time at midnight, time only otherwise --------------
+all_times <- sort(unique(city_ts$window_time))
 
+# ---- Labels at the final time point --------------------------------------
 city_labels <- city_ts_plot |>
   group_by(place) |>
-  slice_max(
-    window_time,
-    n = 1,
-    with_ties = FALSE
-  ) |>
+  slice_max(window_time, n = 1, with_ties = FALSE) |>
   ungroup()
 
-# ---- Time series plot --------------------------------------------------
-
-p_ts <- ggplot(
-  city_ts_plot,
-  aes(
-    x = window_time,
-    y = y_val,
-    group = place
-  )
-) +
-  geom_hline(
-    yintercept = 0,
-    colour = "grey40",
-    linewidth = 0.4
-  ) +
-  geom_line(
-    aes(colour = change_direction),
-    linewidth = 0.8
-  ) +
-  geom_point(
-    aes(
-      colour = change_direction,
-      shape = place
-    ),
-    size = 2
-  ) +
-
-  # Automatically reposition city labels to reduce overlap
+# ---- Plot ------------------------------------------------------------------
+p_ts <- ggplot(city_ts_plot, aes(window_time, y_val, group = place)) +
+  geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.4) +
+  geom_line(aes(colour = change_direction), linewidth = 0.6) +
+  geom_point(aes(colour = change_direction, shape = place), size = 1.8) +
   ggrepel::geom_text_repel(
     data = city_labels,
-    aes(
-      label = city_state,
-      colour = change_direction
-    ),
+    aes(label = city_state, colour = change_direction),
     direction = "y",
-    nudge_x = 4 * 3000,
     hjust = 0,
-    size = 3,
+    nudge_x = 6 * 3600,
+    size = 2.8,
     fontface = "bold",
-    box.padding = 0.35,
-    point.padding = 0.2,
-    force = 5,
+    box.padding = 0.5,
+    force = 8,
     max.overlaps = Inf,
     min.segment.length = 0,
-    segment.colour = "grey40",
-    segment.size = 0.3,
+    segment.colour = "grey60",
+    segment.size = 0.25,
     seed = 42,
     show.legend = FALSE
   ) +
-
-  # ---- Colour scale ----------------------------------------------------
-
   scale_colour_manual(
-    values = c(
-      "Below baseline" = "darkred",
-      "Above baseline" = "darkgreen"
-    ),
+    values = c("Below baseline" = "darkred", "Above baseline" = "darkgreen"),
     name = NULL
   ) +
-
-  # ---- City shape scale ------------------------------------------------
-
   scale_shape_manual(
-    name = "City",
+    name   = "City",
     values = city_shapes,
-    breaks = c(
-      "Tuscaloosa",
-      "Pensacola",
-      "Gulf Shores",
-      "Panama City Beach",
-      "Destin"
-    ),
-    labels = c(
-      "Tuscaloosa, AL",
-      "Pensacola, FL",
-      "Gulf Shores, AL",
-      "Panama City Beach, FL",
-      "Destin, FL"
-    )
+    breaks = c("Tuscaloosa", "Pensacola", "Gulf Shores",
+               "Panama City Beach", "Destin"),
+    labels = c("Tuscaloosa, AL", "Pensacola, FL", "Gulf Shores, AL",
+               "Panama City Beach, FL", "Destin, FL")
   ) +
-
-  # ---- Axes -----------------------------------------------------------
-
   scale_x_datetime(
-    breaks = sort(unique(city_ts$window_time)),
-    date_labels = "%b %d\n%I %p",
-    expand = expansion(
-      mult = c(0.02, 0.30)
-    )
+    breaks = all_times,
+    labels = time_labels,
+    expand = expansion(mult = c(0.02, 0.25))
   ) +
   y_scale +
-  labs(
-    x = "Date and Time (CDT)",
-    y = y_lab
-  ) +
-  coord_cartesian(
-    clip = "off"
-  ) +
-
-  # ---- Legends --------------------------------------------------------
-
+  labs(x = "Date and Time (CDT)", y = y_lab) +
+  coord_cartesian(clip = "off") +
   guides(
-    shape = guide_legend(
-      nrow = 1,
-      byrow = TRUE,
-      order = 1,
-      override.aes = list(
-        colour = "grey20"
-      )
-    ),
-    colour = guide_legend(
-      nrow = 1,
-      order = 2
-    )
+    shape  = guide_legend(nrow = 1, byrow = TRUE, order = 1,
+                          override.aes = list(colour = "grey20")),
+    colour = guide_legend(nrow = 1, order = 2)
   ) +
-
-  # ---- Theme ----------------------------------------------------------
-
-  theme_minimal(
-    base_size = 8
-  ) +
+  theme_minimal(base_size = 8) +
   theme(
-    panel.grid.minor = element_blank(),
-
-    axis.text.x = element_text(
-      angle = 45,
-      hjust = 1
-    ),
-
-    legend.position = "bottom",
-    legend.box = "vertical",
-    legend.direction = "horizontal",
-
-    legend.text = element_text(size = 7),
-    legend.title = element_text(size = 8),
-    legend.key.size = grid::unit(0.35, "cm"),
-    legend.spacing.x = grid::unit(0.12, "cm"),
-
-    plot.margin = margin(
-      5.5, 65, 5.5, 5.5
-    )
+    panel.grid.minor   = element_blank(),
+    panel.grid.major.x = element_blank(),
+    axis.ticks.x       = element_line(colour = "grey60"),
+    axis.text.x        = element_text(angle = 45, hjust = 1, vjust = 1, size = 5.5),
+    legend.position    = "bottom",
+    legend.box         = "vertical",
+    legend.direction   = "horizontal",
+    legend.text        = element_text(size = 7),
+    legend.title       = element_text(size = 8),
+    legend.key.size    = grid::unit(0.35, "cm"),
+    legend.spacing.x   = grid::unit(0.12, "cm"),
+    plot.margin        = margin(5.5, 50, 5.5, 5.5)
   )
 
 p_ts
 ```
 
-
 ### Interpretation
 
-* **Decreases in user population relative to baseline (coastal cities).**
-* Gulf Shores, Pensacola, Destin, and Panama City Beach stayed below the 90-day user baseline but as of `r latest_label` both Pensacola and Gulf Shores are above baseline levels (Figure 3). Possible  explanations include:
-  * Evacuation or exodus away from the coast
-  * Loss of electrical or cellular service, which reduces observed Facebook activity
-  * Other disruptions that reduce activity within the affected area
+* **Decreases in user population relative to baseline (coastal cities):** All four coastal cities were initially far below the 90-day user baseline. Their deepest deficits all occurred on October 10 as the hurricane made landfall, with the worst drop in Destin (−12,977 users, −71.1%) at 10am CDT. By `r latest_label`, Pensacola was above baseline (+671 users, +2.8%), while Gulf Shores (−1,956, −18.1%), Destin (−2,942, −21.2%), and Panama City Beach (−2,955, −17.6%) remained below it (@fig-ts).
+* Possible explanations include: 
+    * Evacuation or exodus away from the coast.
+    * Loss of electrical or cellular service, which reduces observed Facebook activity.
+    * Other disruptions, such as reduced business activity, that reduce activity within the affected area.
+    
+* **Increases in user population relative to baseline (inland):** Tuscaloosa's net influx grew to +13,176 users (+54.8%) at 6pm on October 10 (@fig-ts). Tuscaloosa was above baseline in every window through October 21, except from October 17 to October 18, when its minimum was −2,644 users (−9.5%) at 10am on October 17.
+* Possible explanations include: 
+    * College football fans commuting to watch the Alabama–Georgia game on October 10 at 6:30pm CDT.
+    * Influx into nearby inland cities.
+    * Temporary relocation or sheltering.
 
-* **Increases in user population relative to baseline (inland).**
-* Tuscaloosa was above user baseline in every window, and its net influx grew from +3,496 users at 12am to +13,176 users at 4pm on Oct. 10th (Table 1, Figure 3). Possible explanations include:
-  * Influx into nearby inland cities
-  * Temporary relocation or sheltering
-  * College football fans commuting to watch Alabama verse Georgia that took place Oct. 10 at 6:30 CDT
-
-* **Magnitude of change.** Destin had the deepest deficit (−12,977 users at 8am on Oct. 10th), while Pensacola's deficit steadily narrowed. The coastal deficits eased with the four cities approaching the baseline by 4pm on Oct. 12th (Figure 3).
-
-* **What the time series measure.** The city time series indicate changes in the *spatial distribution of Facebook users*, not direct counts of evacuees or residents.
+* **What the time series measure:** The city time series indicate changes in the *spatial distribution of Facebook users*, not direct counts of evacuees or residents. The mid-October decline in Gulf Shores, Destin, Panama City Beach, and (briefly) Tuscaloosa can reflect changes in connectivity or app use as well as movement, and these data cannot tell them apart.
 
 {{< pagebreak >}}
 
-## Appendix
+## Appendix {#appendix}
 
-This report summarizes Facebook user population data by Meta for **`r first_label` through `r latest_label`** to help understand where user population change is concentrated during Hurricane Isaias and **whether** it is consistent with Hurricane impact. It is a decision-support supplement, not a headcount: every figure reflects Facebook users with Location Services on, not the whole population (see Data caveats).
+This report summarizes Facebook user population data by Meta for **`r first_label` through `r latest_label`** to help understand where user population change is concentrated during Hurricane Isaias and **whether** it is consistent with hurricane impact. It is a decision-support supplement, not a headcount: every figure reflects Facebook users with Location Services on, not the whole population (see Data caveats).
 
 ### Data description
 
-We use Meta's **Facebook Population During Crisis** data, which uses location activity from Facebook users (with **Location Services on**) to estimate how user population shifts during a crisis. The data represent **Facebook app users**, not everyone in the area, hence "users." The dataset compares user counts near the disaster hit area with pre-crisis behavior. There are two granularities: fixed **8-hour windows** (starting 12am / 8am / 4pm Central Time) and **Bing tiles** (level 14, about 2.4 km or 1.5 mi squares). For privacy, a tile is shown as NA / grey when either the crisis or the baseline count is under 10 users. Grey means "one side was below threshold" (not "no change" or "fewer than 10 people total"). One signal was used: the **difference from a pre-crisis baseline** for the same time of day and day of week (a 90-day baseline).
+We use Meta's **Facebook Population During Crisis** data, which uses location activity from Facebook users (with **Location Services on**) to estimate how user population shifts during a crisis. The data represent **Facebook app users**, not everyone in the area, hence "users." The dataset compares user counts near the disaster-hit area with pre-crisis behavior. There are two granularities: fixed **8-hour windows** (starting 2am / 10am / 6pm Central Daylight Time) and **Bing tiles** (level 14, about 2.4 km or 1.5 mi squares). For privacy, a tile is shown as NA / gray when either the crisis or the baseline count is under 10 users. Gray means "one side was below threshold" (not "no change" or "fewer than 10 people total"). One signal was used: the **difference from a pre-crisis baseline** for the same time of day and day of week (a 90-day baseline).
 
-For this event, population observations run from **`r first_label` through `r latest_label`** in 8-hour increments. For city-level user population change over time @fig-ts, each city is centered within an exact **`r site_box_miles` × `r site_box_miles` mile square**.
+For this event, population observations run from **`r first_label` through `r latest_label`** in 8-hour increments. For city-level user population change over time (@fig-ts), each city is centered within an exact **`r site_box_miles` × `r site_box_miles` mile square**.
 
 ### Map, terrain, storm data, and population data
 
 Terrain is downloaded through `elevatr` [@elevatr] from AWS Terrain Tiles [@terrain_tiles], projected with `terra` [@terra], and cached locally. Major roads and rivers come from OpenStreetMap [@osm].
 
-NHC ATCF data [@nhc_atcf] provide the observed best track and the official forecast track of the hurricane Isaias.
+NHC ATCF data [@nhc_atcf] provide the observed best track and the official forecast track of Hurricane Isaias.
 
 The U.S. Census Bureau's 2025 population estimates were used to provide resident populations for the five selected cities, offering demographic context for interpreting changes in Facebook-user populations during Hurricane Isaias [@census_cities_towns].
 
@@ -959,7 +867,7 @@ The U.S. Census Bureau's 2025 population estimates were used to provide resident
 - **Sample bias.** The data cover only Facebook users with Location Services turned on.
 - **Data intervals.** Population data are aggregated into 8-hour windows, with up to about 8 hours of delay.
 - **Tile size.** Tiles are about 2 km (1.3 mi), neighborhood-scale, not address-level.
-- **Privacy controls.** A tile is NA / grey when the crisis or baseline count is under 10. Suppressed or missing tiles should not be interpreted as zero population change.
+- **Privacy controls.** A tile is NA / gray when the crisis or baseline count is under 10. Suppressed or missing tiles should not be interpreted as zero population change.
 - **Baselines.** Population data use a 90-day baseline before the crisis. Differences are relative to that baseline, not direct evacuation counts.
 - **Evacuation vs. connectivity.** A tile emptying could mean people left or that power or cell service dropped.
 - **Who is under-counted.** The signal skews toward mobile, connected, vehicle-owning residents and may under-capture people with mobility limits, no vehicle, or no transit option.
@@ -967,16 +875,121 @@ The U.S. Census Bureau's 2025 population estimates were used to provide resident
 - **Users ≠ people ≠ vehicles.** Facebook-user counts are not direct counts of residents, evacuees, vehicles, or shelter demand.
 :::
 
+### City-level percentage user change by time window {#city-level-percentage}
+
+```{r}
+#| label: fig-appendix-pct
+#| fig-width: 7.3
+#| fig-height: 4.5
+#| out-width: "95%"
+#| fig-cap: "Percent change in Facebook users relative to a pre-crisis 90-day baseline for each city, in 8-hour windows."
+
+library(ggrepel)
+
+city_shapes <- c(
+  "Gulf Shores"       = 16,
+  "Pensacola"         = 17,
+  "Destin"            = 15,
+  "Panama City Beach" = 23,
+  "Tuscaloosa"        = 8
+)
+
+pct_df <- city_ts |>
+  mutate(
+    baseline  = crisis_users - net_users,
+    pct       = if_else(baseline > 0, 100 * net_users / baseline, NA_real_),
+    direction = if_else(pct < 0, "Below baseline", "Above baseline"),
+    city_state = case_when(
+      place %in% c("Gulf Shores", "Tuscaloosa") ~ paste0(place, ", AL"),
+      TRUE ~ paste0(place, ", FL")
+    )
+  )
+
+pct_labels <- pct_df |>
+  group_by(place) |>
+  slice_max(window_time, n = 1, with_ties = FALSE) |>
+  ungroup()
+
+all_times <- sort(unique(city_ts$window_time))
+
+ggplot(pct_df, aes(window_time, pct, group = place)) +
+  geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.4) +
+  geom_line(aes(colour = direction), linewidth = 0.6) +
+  geom_point(aes(colour = direction, shape = place), size = 1.8) +
+  ggrepel::geom_text_repel(
+    data = pct_labels,
+    aes(label = city_state, colour = direction),
+    direction = "y",
+    hjust = 0,
+    nudge_x = 6 * 3600,
+    size = 2.8,
+    fontface = "bold",
+    box.padding = 0.5,
+    force = 8,
+    max.overlaps = Inf,
+    min.segment.length = 0,
+    segment.colour = "grey60",
+    segment.size = 0.25,
+    seed = 42,
+    show.legend = FALSE
+  ) +
+  scale_colour_manual(
+    values = c("Below baseline" = "darkred", "Above baseline" = "darkgreen"),
+    name = NULL
+  ) +
+  scale_shape_manual(
+    name   = "City",
+    values = city_shapes,
+    breaks = c("Tuscaloosa", "Pensacola", "Gulf Shores",
+               "Panama City Beach", "Destin"),
+    labels = c("Tuscaloosa, AL", "Pensacola, FL", "Gulf Shores, AL",
+               "Panama City Beach, FL", "Destin, FL")
+  ) +
+  scale_x_datetime(
+    breaks = all_times,
+    labels = time_labels,
+    expand = expansion(mult = c(0.02, 0.25))
+  ) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1)) +
+  labs(x = "Date and Time (CDT)", y = "% change vs. baseline") +
+  coord_cartesian(clip = "off") +
+  guides(
+    shape  = guide_legend(nrow = 1, byrow = TRUE, order = 1,
+                          override.aes = list(colour = "grey20")),
+    colour = guide_legend(
+      nrow = 1, order = 2,
+      theme = theme(
+        legend.text = element_text(size = 12),
+        legend.key.size = grid::unit(0.45, "cm")
+      )
+    )
+  ) +
+  theme_minimal(base_size = 8) +
+  theme(
+    panel.grid.minor   = element_blank(),
+    panel.grid.major.x = element_blank(),
+    axis.ticks.x       = element_line(colour = "grey60"),
+    axis.text.x        = element_text(angle = 45, hjust = 1, vjust = 1, size = 5.5),
+    legend.position    = "bottom",
+    legend.box         = "vertical",
+    legend.direction   = "horizontal",
+    legend.text        = element_text(size = 7),
+    legend.title       = element_text(size = 8),
+    legend.key.size    = grid::unit(0.35, "cm"),
+    legend.spacing.x   = grid::unit(0.12, "cm"),
+    plot.margin        = margin(5.5, 50, 5.5, 5.5)
+  )
+```
+
+
 
 ```{r}
 #| label: fig-nhc
-#| fig-cap: "National Hurricane Center 5-day forecast cone for Hurricane Isaias (AL092026), Advisory 8, issued 10 AM CDT on Thursday, October 8, 2026. Source: National Hurricane Center (2026)."
-#| out-width: "85%"
+#| fig-cap: "NHC 5-day forecast cone for Hurricane Isaias (AL092026), Advisory 8, issued on 10am, October 8."
+#| out-width: "75%"
 
 knitr::include_graphics("Isaias.png")
 ```
-
-The graphic above shows the NHC forecast at the time of Advisory 8 (@nhc_isaias). The forecast cone brought the storm onto the northern Gulf Coast as a hurricane on Friday, October 9, then inland as a tropical storm and depression through October 10–12, with hurricane and tropical storm warnings posted along the coast.
 
 
 ::: {#refs}
