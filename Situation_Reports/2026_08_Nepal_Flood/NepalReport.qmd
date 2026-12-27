@@ -1,0 +1,874 @@
+---
+title: "Nepal Glacier Outburst Flood: Facebook Data Situation Report"
+subtitle: |
+  [NSF AI-SDM](https://www.cmu.edu/ai-sdm/) and Meta AI for Good\
+  Report Date: November 6, 2026 · Latest Data: September 9, 2026\
+  Revised: December 26, 2026
+authors:
+  - "Snehil Rayal\u2003\u2003\u2003\u2003Bruck Setu\u2003\u2003\u2003\u2003Nikita Jayaprakash\u2003\u2003\u2003\u2003Selina Carter"
+from: markdown+autolink_bare_uris
+format:
+  typst:
+    papersize: us-letter
+    margin: { x: 1.5cm, y: 1.5cm }
+    fontsize: 10pt
+    mainfont: "Arial"
+    keep-typ: true
+    fig-format: png
+    fig-dpi: 300
+    include-in-header:
+      - text: |
+          #set figure(placement: auto)
+          #show figure.where(kind: "quarto-float-tbl"): set figure(placement: none)
+          #show figure.where(kind: table): set figure(placement: none)
+          #show figure.caption: it => [
+            #strong[#it.supplement #context it.counter.display(it.numbering):] #it.body
+          ]
+          #show link: it => {
+            if type(it.dest) == str {
+              it
+            } else {
+              set text(fill: rgb("#1a56a0"))
+              it
+            }
+          }
+          #show ref: set text(fill: rgb("#1a56a0"))
+execute:
+  echo: false
+  warning: false
+  message: false
+  output: true
+---
+
+```{r setup}
+library(tidyverse)
+library(sf)
+library(lubridate)
+library(ggforce)
+library(ggspatial)
+library(maptiles)
+library(quadkeyr)
+library(prettymapr)
+library(patchwork)
+library(terra)      # used by 3_flood_functions.R (terrain)
+library(elevatr)
+library(osmdata)
+
+# ---- Data + plotting functions (same scripts you already use) ---------------
+# NOTE: 1_data_cleaning.R calls load_population() with its default re_run = TRUE
+# near the bottom, so every render re-reads the raw CSVs.
+# am/pm style used everywhere: "4:45pm" (lower case, no space)
+ampm <- function(x) gsub("\\s*(AM|PM)", "\\L\\1", x, perl = TRUE)
+
+env <- new.env()
+env$re_run_cleaning <- FALSE
+source("1_data_cleaning.R", local = env)
+
+# 2_plot_functions.R: load ONLY the function definitions. Everything from the
+# "Define coordinate limits..." comment onward is demo plotting code that would
+# otherwise print stray figures into the report.
+# Robust to edits of 2_plot_functions.R: parse the whole file and evaluate only the
+# top-level function definitions (name <- function(...)) plus library()/require() calls,
+# so no marker comment has to match and no demo plotting code runs.
+exprs <- parse("2_plot_functions.R", keep.source = FALSE)
+lhs_name <- function(e) if (is.call(e) && as.character(e[[1]])[1] %in% c("<-", "=") && is.name(e[[2]])) as.character(e[[2]]) else NA_character_
+is_def <- vapply(exprs, function(e) {
+  is.call(e) && (
+    (as.character(e[[1]])[1] %in% c("<-", "=") && is.call(e[[3]]) && identical(e[[3]][[1]], as.name("function"))) ||
+    # also keep wrappers such as population_plot_n_difference <- purrr::partial(population_plot, ...)
+    grepl("^(population_plot|shared_limits)", lhs_name(e)) ||
+    (as.character(e[[1]])[1] %in% c("library", "require", "suppressPackageStartupMessages")))
+}, logical(1))
+for (e in exprs[is_def]) eval(e, envir = env)
+.need <- c("population_plot", "population_plot_n_difference", "population_plot_n_crisis")
+.miss <- setdiff(.need, ls(env))
+if (length(.miss))
+  stop("2_plot_functions.R does not define: ", paste(.miss, collapse = ", "),
+       "\nTop-level names found in that file: ",
+       paste(na.omit(vapply(exprs, lhs_name, "")), collapse = ", "))
+
+# Map titles use format_time(): short day + time in Nepal time, with minutes
+# (Pacific-stamped windows land on :45 in Nepal) and an "NPT" suffix.
+env$format_time <- function(ds, hour, tzone) {
+  t <- lubridate::ymd_hm(paste(ds, hour), tz = "America/Los_Angeles") |>
+    lubridate::with_tz(tzone)
+  out <- ampm(format(t, "%b %d, %I:%M %p"))
+  out <- gsub(" 0", " ", out)
+  paste(out, "NPT")
+}
+
+attach(env)   # makes w, first_ds, latest_ds, tzone, fb_data_bing, ... visible
+```
+
+```{r setup-data}
+flood_date_txt <- "26 August 2026"          # date of the glacier outburst
+
+# ---- Label helpers (Nepal time) ---------------------------------------------
+npt_time <- function(ds, hr) {
+  ymd_hm(paste(ds, hr), tz = "America/Los_Angeles") |> with_tz("Asia/Kathmandu")
+}
+win_label <- function(ds, hr) {                       # "August 26, 2026 12:45 PM NPT"
+  t <- npt_time(ds, hr)
+  paste0(gsub(" 0", " ", format(t, "%B %d, %Y ")),
+         sub("^0", "", ampm(format(t, "%I:%M %p"))), " NPT")
+}
+col_label <- function(ds, hr) {                       # table header: "Aug 26, 12:45pm" / "NPT" (breaks only before NPT)
+  t <- npt_time(ds, hr)
+  paste0(sub(" 0", " ", format(t, "%b %d,")) |> gsub(pattern = " ", replacement = "\u00A0"),
+         "\u00A0", sub("^0", "", ampm(format(t, "%I:%M %p"))), " NPT")
+}
+col_label_html <- function(ds, hr) {                  # table header: date on line 1, time + NPT on line 2 (forced break, so no stretched gaps)
+  t <- npt_time(ds, hr)
+  paste0(sub(" 0", " ", format(t, "%b %d,")), "<br>",
+         sub("^0", "", ampm(format(t, "%I:%M %p"))), "\u00A0NPT")
+}
+sgn <- function(x) {                                  # +1,234 / −1,234
+  ifelse(x >= 0,
+         paste0("+", prettyNum(round(x), big.mark = ",")),
+         paste0("\u2212", prettyNum(round(abs(x)), big.mark = ",")))
+}
+
+first_label  <- win_label(first_ds,  first_hour)
+latest_label <- win_label(latest_ds, latest_hour)
+
+# Map box (extended north so the outburst site is inside, and west for labels)
+lon_limits <- range(fb_data_bing$longitude, na.rm = TRUE)
+lat_limits <- range(fb_data_bing$latitude,  na.rm = TRUE)
+lat_limits[2] <- max(lat_limits[2], 28.45)
+lon_limits[1] <- lon_limits[1] - 0.25
+
+# Crop used by Figures 1, 2, 7 and 8: from just west of Bharatpur to just east of the
+# outburst site, and from just below Hetauda to just above the outburst site.
+# Change these two lines to move the crop; every cropped map follows.
+zoom_lon <- c(84.25, 85.80)
+zoom_lat <- c(27.29, 28.46)
+
+# All available windows, and three evenly spaced ones (first / middle / latest)
+win  <- fb_data_bing |>
+  distinct(ds, hour) |>
+  mutate(ds = as.character(ds)) |>
+  arrange(ds, hour)
+pick <- unique(round(seq(1, nrow(win), length.out = 3)))
+sel  <- paste(win$ds[pick], win$hour[pick])
+
+# ONE ASYMMETRIC colour scale shared by every difference map in the report
+# (-neg ... +5,000 users per tile, white = 0). Tiles beyond the limits keep the end colour.
+# The red end saturates at the most negative tile in the three windows shown (rounded up to 100,
+# at most 1,000), so the worst-hit tiles are the brightest red.
+.dmin <- fb_data_bing |>
+  filter(paste(as.character(ds), hour) %in% sel) |>
+  pull(n_difference) |> min(na.rm = TRUE)
+.neg <- min(1000, max(100, ceiling(abs(.dmin) / 100) * 100))
+.pos <- 5000
+.dl  <- c(-.neg, .pos)
+
+# One shared log scale for the raw-count maps (first and latest windows)
+.cv <- fb_data_bing |>
+  filter(paste(as.character(ds), hour) %in% paste(c(first_ds, latest_ds), c(first_hour, latest_hour))) |>
+  pull(n_crisis)
+.cl <- range(.cv[is.finite(.cv) & .cv > 0])
+
+# Net change in users inside a small box around a place, for one window
+site_summary <- function(lon, lat, ds_ = first_ds, hr = first_hour) {
+  d <- fb_data_bing |>
+    filter(as.character(ds) == ds_, hour == hr,
+           between(longitude, lon[1], lon[2]),
+           between(latitude,  lat[1], lat[2]),
+           !is.na(n_difference))
+  list(net = sum(d$n_difference), tiles = nrow(d), area = 2.4 * 2.4 * nrow(d))
+}
+
+# Boxes around each place (~20 km = +/- 0.1 degrees); `half` can be set per place.
+places <- tribble(
+  ~place,                  ~role,                                           ~lon,      ~lat,      ~half,
+  "Glacier outburst site", "Outburst origin",                               85.5000,   28.3000,   0.10,
+  "Trishuli Bazar",        "On the Trishuli River, Nuwakot district",       85.1667,   27.9167,   0.10,
+  "Syaphru",               "Close to disaster source, Rasuwa district",             85.3417,   28.1583,   0.10,
+  "Hetauda",               "Plains of Central Nepal, industrial hub and major highway junction, Makwanpur district",              85.029716, 27.429071, 0.10,
+  "Bharatpur",             "Metropolitan city in south-central Nepal, Chitwan district",                  84.4333,   27.6833,   0.10,
+  "Kathmandu",             "Capital city of Nepal, located in a valley, Kathmandu district", 85.3240,   27.7172,   0.10
+)
+town_order <- c("Trishuli Bazar", "Syaphru", "Hetauda", "Bharatpur", "Kathmandu")   # flood path first, then away from it
+town_cols  <- c(Kathmandu = "#0072B2", Bharatpur = "#D55E00", Hetauda = "#009E73",
+                Syaphru = "#CC79A7", `Trishuli Bazar` = "#E69F00")   # one colour per town (colour-blind safe)
+
+# 2021 Census of Nepal (CBS): population of the local unit (municipality / rural
+# municipality) containing each town. Sources: citypopulation.de / edusanjal.com.
+pop_tbl <- tribble(
+  ~Town,            ~District,    ~pop,
+  "Trishuli Bazar", "Nuwakot",     59227,
+  "Syaphru",        "Rasuwa",       7788,
+  "Hetauda",        "Makwanpur",  193576,
+  "Bharatpur",      "Chitwan",    369268,
+  "Kathmandu",      "Kathmandu",  862400
+)
+
+sums <- purrr::pmap(places, function(place, role, lon, lat, half, ...)
+  site_summary(lon + c(-half, half), lat + c(-half, half)))
+places$net   <- purrr::map_dbl(sums, "net")
+places$tiles <- purrr::map_int(sums, "tiles")
+places$area  <- purrr::map_dbl(sums, "area")
+
+fmt <- function(x) prettyNum(round(abs(x), 0), big.mark = ",")
+ktm  <- places |> filter(place == "Kathmandu")
+bha  <- places |> filter(place == "Bharatpur")
+het  <- places |> filter(place == "Hetauda")
+dir_word <- function(x) ifelse(x >= 0, "more", "fewer")
+mov_word <- function(x) ifelse(x >= 0, "entered", "exited")
+
+# Net change at the three evenly spaced windows, for the summary table + text
+win_pick <- tibble(ds = win$ds[pick], hour = win$hour[pick])
+towns <- places |> filter(place != "Glacier outburst site") |> arrange(match(place, town_order))
+kt <- purrr::map_dfr(seq_len(nrow(towns)), function(i) {
+  p <- towns[i, ]
+  v <- purrr::map2_dbl(win_pick$ds, win_pick$hour, function(d, h)
+    site_summary(p$lon + c(-p$half, p$half), p$lat + c(-p$half, p$half), d, h)$net)
+  tibble(Place = p$place, w1 = v[1], w2 = v[2], w3 = v[length(v)])
+})
+kt_row <- function(p) kt[kt$Place == p, ]
+
+# Shared plotting helpers ------------------------------------------------------
+flood_panel <- function(ds, hr, metric = c("difference", "crisis"),
+                        lat = lat_limits, lon = lon_limits, zoom = 6) {
+  metric <- match.arg(metric)
+  f <- if (metric == "difference") population_plot_n_difference else population_plot_n_crisis
+  args <- list(plot_ds = ds, plot_hour = hr, tzone = tzone,
+               lon_limits = lon, lat_limits = lat, zoom = zoom,
+               highway_detail = "none", disaster_type = "flood")
+  args$fill_limits <- if (metric == "difference") .dl else .cl
+  # No "Disaster date" subtitle; smaller title so panel titles never overlap
+  do.call(f, args) +
+    ggplot2::labs(subtitle = NULL) +
+    ggplot2::theme(plot.title = ggplot2::element_text(
+      size = getOption("flood_title_size", 10)))
+}
+
+legend_guides <- ggplot2::guides(
+  fill   = ggplot2::guide_colorbar(title.position = "top", order = 1,
+                                   barwidth = grid::unit(5, "cm"),
+                                   barheight = grid::unit(0.35, "cm")),
+  colour = ggplot2::guide_legend(title.position = "left", order = 2, nrow = 1,
+                                 keywidth = grid::unit(1, "cm")))
+legend_theme <- ggplot2::theme(
+  legend.position = "bottom", legend.box = "horizontal", legend.box.just = "center",
+  legend.text = ggplot2::element_text(size = 7),
+  legend.title = ggplot2::element_text(size = 8),
+  plot.margin = ggplot2::margin(2, 6, 2, 6))
+
+# Time series of net change per place (used by Figure 3 and its interpretation)
+ts <- purrr::map_dfr(seq_len(nrow(towns)), function(i) {
+  p <- towns[i, ]
+  fb_data_bing |>
+    filter(between(longitude, p$lon - p$half, p$lon + p$half),
+           between(latitude,  p$lat - p$half, p$lat + p$half)) |>
+    group_by(ds, hour) |>
+    summarise(net  = sum(n_difference, na.rm = TRUE),
+              # baseline users = crisis - difference, over tiles where both are reported
+              base = sum((n_crisis - n_difference)[!is.na(n_difference) & !is.na(n_crisis)]),
+              .groups = "drop") |>
+    mutate(pct   = if_else(base > 0, 100 * net / base, NA_real_),
+           place = p$place,
+           t = ymd_h(paste(as.character(ds), substr(hour, 1, 2)),
+                     tz = "America/Los_Angeles") |>
+             with_tz("Asia/Kathmandu"))
+})
+ts$place <- factor(ts$place, levels = town_order)
+ts_stats <- ts |>
+  group_by(place) |>
+  summarise(peak_net = net[which.max(abs(net))],
+            peak_t   = t[which.max(abs(net))],
+            peak_pct = pct[which.max(abs(net))],
+            last_net = net[which.max(t)],
+            last_pct = pct[which.max(t)],
+            .groups = "drop") |>
+  mutate(peak_lab = paste0(format(peak_t, "%B %d, "),
+                           sub("^0", "", ampm(format(peak_t, "%I:%M %p"))), " NPT"))
+tsr <- function(p) ts_stats[ts_stats$place == p, ]
+
+# Percentage change vs. baseline at the three evenly spaced windows (for the bar chart + text)
+pct_pick <- ts |>
+  filter(paste(as.character(ds), hour) %in% sel) |>
+  arrange(place, ds, hour) |>
+  group_by(place) |>
+  mutate(wk = row_number()) |>
+  ungroup() |>
+  mutate(window = col_label(as.character(ds), hour))
+pct_pick$window <- factor(pct_pick$window, levels = unique(pct_pick$window[order(pct_pick$wk)]))
+pct_sentence <- function(k) {
+  d <- filter(pct_pick, wk == k)
+  paste0(d$place, " ", sprintf("%+.1f%%", d$pct), collapse = ", ")
+}
+
+# ---- Time-series styling: one SYMBOL per town, colour ONLY green / red by sign -------------
+city_shapes <- c(Kathmandu = 8, Bharatpur = 17, Hetauda = 16, Syaphru = 5, `Trishuli Bazar` = 15)
+dir_cols    <- c("Above baseline" = "darkgreen", "Below baseline" = "darkred")
+outburst_t  <- ymd_hm("2026-08-26 08:37", tz = "Asia/Kathmandu")
+
+# every 8-hour window on the x axis (like the reference figure): "Aug 26, 12:45 PM", then "8:45 PM", ...
+win_breaks <- sort(unique(ts$t))
+.day_first <- !duplicated(as.Date(win_breaks, tz = "Asia/Kathmandu"))
+.clean     <- function(x) sub("^0", "", gsub(" 0", " ", x))
+lab_full   <- .clean(ampm(ifelse(.day_first, format(win_breaks, "%b %d, %I:%M %p"), format(win_breaks, "%I:%M %p"))))
+lab_day    <- ifelse(.day_first, format(win_breaks, "%b %d"), "")   # narrow panels: date at the first window of each day
+
+# split every line at the zero crossing so each segment is coloured by its own sign
+sign_segments <- function(d, y) {
+  d <- d[order(d$place, d$t), ]
+  segs <- list()
+  for (pl in unique(as.character(d$place))) {
+    g <- d[as.character(d$place) == pl, ]
+    for (i in seq_len(nrow(g) - 1)) {
+      t0 <- g$t[i]; t1 <- g$t[i + 1]; y0 <- g[[y]][i]; y1 <- g[[y]][i + 1]
+      if (anyNA(c(y0, y1))) next
+      if (y0 * y1 < 0) {
+        tm <- t0 + (t1 - t0) * (y0 / (y0 - y1))
+        segs[[length(segs) + 1]] <- tibble(place = pl, t0 = t0, t1 = tm, y0 = y0, y1 = 0)
+        segs[[length(segs) + 1]] <- tibble(place = pl, t0 = tm, t1 = t1, y0 = 0,  y1 = y1)
+      } else {
+        segs[[length(segs) + 1]] <- tibble(place = pl, t0 = t0, t1 = t1, y0 = y0, y1 = y1)
+      }
+    }
+  }
+  out <- bind_rows(segs)
+  out$place <- factor(out$place, levels = town_order)
+  out$dir   <- if_else(out$y0 + out$y1 < 0, "Below baseline", "Above baseline")
+  out
+}
+
+# y = "net" or "pct". facet = TRUE -> one panel per town; free_y only matters when faceted.
+ts_symbol_plot <- function(d, y, facet = FALSE, free_y = FALSE) {
+  d   <- d[!is.na(d[[y]]), ]
+  seg <- sign_segments(d, y)
+  d$dir <- if_else(d[[y]] < 0, "Below baseline", "Above baseline")
+  p <- ggplot() +
+    geom_hline(yintercept = 0, colour = "grey55") +
+    geom_vline(xintercept = outburst_t, linetype = "dashed", colour = "darkorange") +
+    geom_segment(data = seg, aes(x = t0, xend = t1, y = y0, yend = y1, colour = dir),
+                 linewidth = 0.5) +
+    geom_point(data = d, aes(t, .data[[y]], colour = dir, shape = place),
+               size = if (facet) 1.5 else 1.9, stroke = 0.6) +
+    scale_colour_manual(values = dir_cols, name = NULL, breaks = names(dir_cols)) +
+    scale_shape_manual(values = city_shapes, name = "City", breaks = town_order) +
+    scale_x_datetime(breaks = win_breaks, labels = if (facet) lab_day else lab_full,
+                     expand = expansion(mult = 0.015)) +
+    scale_y_continuous(labels = if (y == "pct") scales::label_percent(scale = 1) else scales::label_comma()) +
+    labs(x = "Window start (Nepal time)",
+         y = if (y == "pct") "Change vs. baseline (%)" else "Net users vs. baseline") +
+    guides(shape = guide_legend(order = 1, override.aes = list(colour = "grey20")),
+           colour = guide_legend(order = 2)) +
+    theme_minimal(base_size = 8) +
+    theme(panel.grid.minor = element_blank(),
+          axis.ticks.x = element_line(colour = "grey60", linewidth = 0.25),
+          axis.ticks.length.x = grid::unit(1.5, "pt"),
+          axis.text.x = element_text(angle = if (facet) 45 else 60, hjust = 1, size = if (facet) 6.5 else 5),
+          legend.position = "bottom", legend.box = "horizontal")
+  if (facet)
+    p <- p + facet_wrap(~ place, nrow = 2, scales = if (free_y) "free_y" else "fixed")
+  p
+}
+
+# ---- Wording helpers for the text and for the Takeaway column of Table 2 -------------------
+short_date <- function(ds, hr) sub(" 0", " ", format(npt_time(ds, hr), "%b %d"))   # "Sep 9"
+mid_i        <- min(2, nrow(win_pick))
+first_short  <- short_date(first_ds, first_hour)
+mid_short    <- short_date(win_pick$ds[mid_i], win_pick$hour[mid_i])
+latest_short <- short_date(latest_ds, latest_hour)
+# hours between the collapse (08:37 NPT) and the start of the first data window
+lag_h <- round(as.numeric(difftime(npt_time(first_ds, first_hour), outburst_t, units = "hours")))
+sgn_pct <- function(p) {                              # +2.8% / −18.1%
+  ifelse(is.na(p), "n/a",
+         ifelse(p >= 0, paste0("+", sprintf("%.1f", p), "%"),
+                paste0("\u2212", sprintf("%.1f", abs(p)), "%")))
+}
+nm_list <- function(x) {
+  if (length(x) == 0) "no place" else if (length(x) == 1) x
+  else if (length(x) == 2) paste(x, collapse = " and ")
+  else paste0(paste(x[-length(x)], collapse = ", "), ", and ", x[length(x)])
+}
+below1 <- kt$Place[kt$w1 < 0];  above1 <- kt$Place[kt$w1 >= 0]
+below3 <- kt$Place[kt$w3 < 0];  above3 <- kt$Place[kt$w3 >= 0]
+big1   <- kt[which.max(abs(kt$w1)), ]
+narrowed_all <- all(abs(kt$w3) < abs(kt$w1))
+
+# One-line takeaway per place, written from its three numbers (first, middle, latest window)
+kt_ctx <- c("Trishuli Bazar" = "On the flood path itself.",
+            "Syaphru" = "Closest town to the source.",
+            "Hetauda" = "A southern hub on the route to the plains.",
+            "Bharatpur" = "Far downstream, in Chitwan.",
+            "Kathmandu" = "The capital and the largest user base.")
+kt_takeaway <- function(w1, w2, w3, lead = "", ctx = "") {
+  if (is.na(w1) || is.na(w2) || is.na(w3)) return("")
+  a1 <- abs(w1); a2 <- abs(w2); a3 <- abs(w3)
+  if (w1 < 0) {
+    noun <- "deficit"
+    mid <- if (a2 > 1.1 * a1) paste0("deepened by ", mid_short)
+           else if (a2 < 0.9 * a1) paste0("was already narrowing by ", mid_short)
+           else paste0("was little changed by ", mid_short)
+    end <- if (w3 >= 0) paste0("above baseline by ", latest_short)
+           else if (a3 < 0.5 * a1) paste0("narrowed substantially but still below baseline on ", latest_short)
+           else paste0("still well below baseline on ", latest_short)
+  } else {
+    noun <- "influx"
+    mid <- if (a2 > 1.1 * a1) paste0("grew by ", mid_short)
+           else if (a2 < 0.9 * a1) paste0("was already fading by ", mid_short)
+           else paste0("was little changed by ", mid_short)
+    end <- if (w3 < 0) paste0("fell below baseline by ", latest_short)
+           else if (a3 < 0.5 * a1) paste0("faded to a small surplus by ", latest_short)
+           else paste0("surplus still large on ", latest_short)
+  }
+  # with a lead ("Largest deficit, which ...") the noun is already named, so only the verb follows
+  # each row quotes its own middle and latest values, so no two takeaways read the same
+  body <- paste0(mid, " (", sgn(w2), "); ", end, " (", sgn(w3), ").")
+  txt <- if (nzchar(lead)) paste0(lead, body) else paste0(noun, " ", body)
+  txt <- paste0(toupper(substr(txt, 1, 1)), substr(txt, 2, nchar(txt)))
+  if (nzchar(ctx)) paste(txt, ctx) else txt
+}
+kt_take <- c(
+  "Trishuli Bazar" = paste0("Largest deficit, narrowing by ", mid_short, ", still below baseline on ", latest_short, "."),
+  "Syaphru"        = paste0("Closest town to disaster source. Initial deficit, briefly above baseline on ", mid_short, ", below again on ", latest_short, "."),
+  "Hetauda"        = paste0("Initial influx sees a decrease. Above baseline on ", latest_short, "."),
+  "Bharatpur"      = paste0("Initial influx fades gradually. Above baseline on ", latest_short, "."),
+  "Kathmandu"      = paste0("Largest influx. Small surplus relative to initial influx on ", latest_short, "."))
+kt$Takeaway <- unname(kt_take[kt$Place])
+```
+
+# Disaster Manager Brief - Nepal Glacier Outburst Flood
+
+**Bottom line:** The number of Facebook users near the flood path fell below the 90-day baseline, while larger towns farther away (about 25–80 km, or 15–50 mi, from Trishuli Bazar) gained users. Both signals faded in the following days. In the first data window (`r first_label`, about `r lag_h` hours after the flood), `r nm_list(below1)` had fewer users than baseline and `r nm_list(above1)` had more; the largest swing was in `r big1$Place` (`r sgn(big1$w1)` users). By `r latest_label`, `r nm_list(below3)` remained below baseline while `r nm_list(above3)` were above it`r if (narrowed_all) ", albeit with smaller gaps than at the start" else ""`.
+
+*In this report:* [Glacial Outburst Flood](#Glacial-Outburst-Flood) · [Overview](#overview) · [Key Takeaways](#key-takeaways) · [Evolution](#evolution) · [Time Series](#time-series) · [Appendix](#appendix)
+
+```{=typst}
+#set figure(placement: none)
+```
+
+```{r}
+#| label: fig-diff-sat
+#| fig-width: 7.3
+#| fig-height: 3.9
+#| out-width: "100%"
+#| fig-cap: "Difference (crisis minus baseline) in Facebook users per tile, relative to the pre-crisis 90-day baseline, in the first (left) and latest (right) data windows. Red = fewer users than baseline, green = more, white = no change, gray = not available (privacy threshold)."
+old_opts <- options(flood_panel_width_in = 3.5, flood_label_size = 2.4, flood_title_size = 10,
+                    flood_highlight_rivers = TRUE,
+                    flood_show_contours = FALSE, flood_rivers = "none", flood_roads = "none")
+zoom_l <- flood_panel(first_ds,  first_hour,  lat = zoom_lat, lon = zoom_lon, zoom = 7)
+zoom_r <- flood_panel(latest_ds, latest_hour, lat = zoom_lat, lon = zoom_lon, zoom = 7)
+options(old_opts)                                    # restore for the other figures
+fig_zoom <- ((zoom_l | zoom_r) + patchwork::plot_layout(guides = "collect")) & legend_guides & legend_theme
+# stand-alone high-resolution copies next to the report (PNG 400 dpi + JPEG)
+ggplot2::ggsave("Fig_difference_zoom_HD.png", fig_zoom, width = 12, height = 6.5, dpi = 400, bg = "white")
+ggplot2::ggsave("Fig_difference_zoom_HD.jpg", fig_zoom, width = 12, height = 6.5, dpi = 300, bg = "white")
+fig_zoom
+```
+
+```{=typst}
+#set figure(placement: auto)
+```
+
+## 1. Glacial Outburst Flood {#Glacial-Outburst-Flood}
+
+**What happened.** At about 08:37am Nepal time on 26 August 2026, a rock-and-ice avalanche broke away from the Lirung massif near Langtang Lirung in Langtang National Park, close to the red cross on the maps (@fig-diff-sat, @fig-diff). The collapse sent a flash flood of water, ice and debris down the Lende Khola, a river that originates in Tibet and follows part of the Nepal–Tibet border before joining the Trishuli River system. The flood reached Gyirong Port in Tibet within minutes and struck a 72 km (45 mi) stretch of the Trishuli River, with debris carried up to about 100 km (62 mi) downstream `(#link(<ref-wiki>)[Wikipedia, 2026]#[;] #link(<ref-esa>)[ESA, 2026])`{=typst}.
+
+### Area affected `#text(weight: "regular")[(#link(<ref-wiki>)[Wikipedia, 2026]#[;] #link(<ref-clash>)[CLaSH, 2026])]`{=typst}
+
+* Flood warnings covered five districts: Rasuwa, Nuwakot, Dhading, Gorkha, and Chitwan.
+* Towns affected on the flood path include Syafrubesi (Syaphru), Dhunche, Betrawati, and Trishuli.
+* Twelve hydropower projects along the river were damaged and hundreds of their workers were among the missing.
+* Reported damage includes around 7,570 houses destroyed, 33 suspension bridges beyond repair, and 69 km (43 mi) damaged roads.
+* National Disaster Risk Reduction and Management Authority (NDRRMA) counted nearly 1.6 million people affected in its preliminary report (1 September) `(#link(<ref-kp>)[Kathmandu Post, 2026])`{=typst}, and 3,761 people were displaced (2 September).
+
+### Human toll `#text(weight: "regular")[(#link(<ref-wiki>)[Wikipedia, 2026]#[;] #link(<ref-time>)[TIME, 2026])]`{=typst}
+
+* As of 3 December, 5,366 deaths and 1,370 people missing had been reported in Nepal, and 43 deaths and 519 missing in Tibet, China. Nepal's toll includes 3,915 missing people whom the government declared legally dead on 3 December.
+* The flood carried bodies far from its source: they were recovered in Chitwan and Nawalparasi, and as far as Kushinagar and Maharajganj districts of Uttar Pradesh in India, about 250 km (155 mi) away.
+
+## Overview {#overview}
+
+This report covers the **`r flood_date_txt`** glacier outburst flood in Nepal and its effect on the reported location of Facebook users. The data covers **`r first_label` through `r latest_label`**, in eight-hour windows compared with a 90-day pre-crisis baseline for the same time of day and day of week. Counts are **Facebook users with Location Services on**, not total population or evacuees (see the [Appendix](#appendix)).
+
+1. **A flood with almost no warning.** A rock-and-ice avalanche in Langtang National Park (about 28.3°N, 85.5°E) sent a flash flood down the Trishuli valley on **`r flood_date_txt`** (@fig-diff-sat). The flood reached the valley towns within minutes, and the first Facebook window starts about `r lag_h` hours after the collapse, so the data show the aftermath rather than the first moments.
+2. **Two different starting points.** In the first window, Trishuli Bazar (`r sgn(kt_row("Trishuli Bazar")$w1)` users against baseline) and Syaphru (`r sgn(kt_row("Syaphru")$w1)`), both on the flood path, started from a very different position than Hetauda (`r sgn(kt_row("Hetauda")$w1)`), Bharatpur (`r sgn(kt_row("Bharatpur")$w1)`), and Kathmandu (`r sgn(kt_row("Kathmandu")$w1)`), which lie away from the upper valley (@tbl-key-takeaways). For the percentage change in user population with respect to baseline, refer to @fig-pct.
+3. **A gradual return toward baseline.** By `r latest_label`, `r nm_list(below3)` remained below baseline and `r nm_list(above3)` above it`r if (narrowed_all) ", but every gap was smaller than in the first window" else ""` (@fig-ts-all).
+4. **Differences are not headcounts.** Differences from baseline are not raw population counts, and they are not counts of evacuees. A large swing in a heavily used city can be a small share of its users, and a small swing in a mountain town a large one (@fig-pct, @fig-counts).
+
+```{r}
+#| label: tbl-pop
+#| tbl-cap: "Towns in this report, location and district, and 2021 population of the local unit containing each place."
+
+report_tab_options <- function(g) {
+  gt::tab_options(g,
+    table.width = gt::pct(100),
+    table.font.names = "Arial",
+    table.font.size = gt::px(12),
+    column_labels.font.size = gt::px(12),
+    column_labels.font.weight = "bold",
+    column_labels.background.color = "grey90",
+    data_row.padding = gt::px(2),
+    table.border.top.style = "solid",
+    table.border.top.color = "grey40",
+    table.border.bottom.style = "solid",
+    table.border.bottom.color = "grey40",
+    column_labels.border.bottom.style = "solid",
+    column_labels.border.bottom.color = "grey40",
+    table_body.hlines.color = "grey80"
+  )
+}
+
+pop_tbl |>
+  left_join(select(places, Town = place, `Location and District` = role), by = "Town") |>
+  select(Town, `Location and District`, pop) |>
+  gt::gt() |>
+  gt::cols_label(pop = "Population (2021)") |>
+  gt::fmt_number(columns = pop, decimals = 0, use_seps = TRUE) |>
+  gt::cols_width(
+    Town ~ gt::pct(24),
+    `Location and District` ~ gt::pct(52),
+    pop ~ gt::pct(24)
+  ) |>
+  gt::cols_align(align = "left", columns = c(Town, `Location and District`)) |>
+  gt::cols_align(align = "right", columns = pop) |>
+  report_tab_options()
+```
+
+*Note.* Each population is for the whole local unit (municipality or rural municipality) containing the town and can be much larger than the built-up area; Trishuli Bazar is ward 1 of Bidur Municipality and Syaphru is ward 5 of Gosaikunda rural municipality. Source: Nepal Census 2021 `(#link(<ref-cbs>)[CBS, 2021])`{=typst}, via citypopulation.de.
+
+## Key Takeaways {#key-takeaways}
+
+### Overall pattern
+
+* The data suggests that Facebook users moved away from the towns on the flood path, Trishuli Bazar and Syaphru, and toward larger urban centers, with gains concentrated where roads converge along the foothills and the Trishuli valley opens toward them.
+* In the raw counts (@fig-counts, @fig-counts-zoom), gray tiles along the Trishuli on the day of the flood mean too few users to report. That is consistent with people leaving, power outages, or lost mobile service - note that the data cannot tell these apart. The same tiles fill back in by the latest window, consistent with people returning or services being restored.
+
+```{r}
+#| label: tbl-key-takeaways
+#| tbl-cap: "Summary of Facebook-user population changes relative to the 90-day baseline at three evenly spaced windows."
+
+# Asymmetric colouring (white = 0): the most negative cell is fully red, the most positive
+# cell fully green, so decreases are as visible as increases despite the smaller magnitude.
+.kv    <- unlist(kt[, c("w1", "w2", "w3")])
+kt_pos <- max(1, max(.kv, na.rm = TRUE))
+kt_neg <- max(1, abs(min(.kv, 0, na.rm = TRUE)))
+asym_col <- function(neg, pos) {
+  neg_f <- scales::col_numeric(c("red", "white"), domain = c(-neg, 0))
+  pos_f <- scales::col_numeric(c("white", "#2d6a4f"), domain = c(0, pos))
+  function(x) ifelse(is.na(x), NA_character_,
+                     ifelse(x < 0, neg_f(pmax(x, -neg)), pos_f(pmin(x, pos))))
+}
+
+kt |>
+  gt::gt() |>
+  gt::tab_spanner(
+    label = "Net Change in Facebook Users",
+    columns = c(w1, w2, w3)
+  ) |>
+  gt::cols_label(
+    Place = "Location",
+    Takeaway = "Takeaway",
+    w1 = gt::html(col_label_html(win_pick$ds[1], win_pick$hour[1])),
+    w2 = gt::html(col_label_html(win_pick$ds[min(2, nrow(win_pick))], win_pick$hour[min(2, nrow(win_pick))])),
+    w3 = gt::html(col_label_html(win_pick$ds[nrow(win_pick)], win_pick$hour[nrow(win_pick)]))
+  ) |>
+  gt::fmt_number(
+    columns = c(w1, w2, w3),
+    decimals = 0,
+    use_seps = TRUE,
+    force_sign = TRUE
+  ) |>
+  gt::data_color(
+    columns = c(w1, w2, w3),
+    fn = asym_col(neg = kt_neg, pos = kt_pos),
+    alpha = 0.7
+  ) |>
+  gt::cols_width(
+    Place ~ gt::pct(15),
+    w1 ~ gt::pct(18),
+    w2 ~ gt::pct(18),
+    w3 ~ gt::pct(18),
+    Takeaway ~ gt::pct(31)
+  ) |>
+  gt::cols_align(align = "left", columns = c(Place, Takeaway)) |>
+  gt::cols_align(align = "center", columns = c(w1, w2, w3)) |>
+  gt::tab_options(
+    table.width = gt::pct(100),
+    table.font.names = "Arial",
+    table.font.size = gt::px(12),
+    column_labels.font.size = gt::px(12),
+    column_labels.font.weight = "bold",
+    column_labels.background.color = "grey90",
+    data_row.padding = gt::px(3),
+    table.border.top.style = "solid",
+    table.border.top.color = "grey40",
+    table.border.bottom.style = "solid",
+    table.border.bottom.color = "grey40",
+    column_labels.border.bottom.style = "solid",
+    column_labels.border.bottom.color = "grey40",
+    table_body.hlines.color = "grey80",
+    table_body.border.bottom.color = "grey40"
+  )
+```
+
+*Note.* Values represent the net change in Facebook users with Location services enabled (crisis minus baseline), not the total population or number of evacuees (see the [Appendix](#appendix) for [data caveats](#data-description)). Negative values indicate fewer users than baseline; positive values indicate more users. All times are Nepal time (NPT). See @fig-counts for raw user counts and @fig-ts-all for the full temporal pattern.
+
+## 2. Evolution through the crisis {#evolution}
+
+The panels in @fig-seq show the same map at three evenly spaced windows (first, middle and latest). Each grid cell ("Bing tile") is about 2.2 × 2.2 km (1.3 × 1.3 mi). The flood ran south-west from the glacier site (the red cross) down the Trishuli valley along the river.
+
+```{r}
+#| label: fig-seq
+#| fig-width: 7.3
+#| fig-height: 3.1
+#| out-width: "100%"
+#| fig-cap: "Population difference panels at three evenly spaced windows (first, middle, latest). All panels use the same population-change scale relative to a pre-crisis 90-day baseline user count."
+old_opts <- options(flood_panel_width_in = 2.35, flood_label_size = 1.8, flood_title_size = 8,
+                    flood_highlight_rivers = TRUE,
+                    flood_show_contours = FALSE, flood_rivers = "none", flood_roads = "none")
+panels <- map2(win$ds[pick], win$hour[pick], ~ flood_panel(.x, .y, lat = zoom_lat, lon = zoom_lon, zoom = 7))
+options(old_opts)
+(wrap_plots(panels, nrow = 1) + patchwork::plot_layout(guides = "collect")) & legend_guides & legend_theme
+```
+
+### Interpretation
+
+* **User movement.**
+  * The worst-affected town was **Trishuli Bazar**, where the flood damaged infrastructure and caused casualties.
+  * **Syaphru:**  is located on the upper flood path, about 35 km (22 mi) below the source, and its local unit has fewer than 8,000 residents, so a small change in users can still be a large share of its usual activity (see @fig-pct).
+  * **Bharatpur:** is in Chitwan district on the eastern bank of Narayani River, far downstream, where bodies carried by the flood were later recovered. (Trishuli river is a major tributary of Narayani river, also known as Gandaki river).
+  * **Kathmandu:** As the capital of Nepal and by far the largest urban center, it can serve as a base for people relocating or sheltering with relatives and for relief and rescue staging.
+* **Return toward normal.** In the days after the flood, both the red and green signals fade toward baseline. By `r latest_label`, the deficits in the towns along the Trishuli had narrowed from their August 26 lows, while the early surge around Hetauda, Bharatpur and Kathmandu had diminished.
+
+## 3. Net change in selected places {#time-series}
+
+The time series (@fig-ts-all) shows the net change in Facebook users relative to baseline within a box of ±0.1° around each town's centre point, about 22 km × 20 km (14 × 12 mi) (i.e. not the municipal boundary). Per-town panels are in the [Appendix](#appendix) (@fig-ts); percentage changes are in the [Appendix](#appendix) too (@fig-pct, @fig-ts-pct).
+
+```{r}
+#| label: fig-ts-all
+#| fig-width: 7.3
+#| fig-height: 4.0
+#| out-width: "100%"
+#| fig-cap: "Net change in users (crisis minus baseline) within city centered square selections showing 8 hour window. The dashed orange line marks the outburst (26 August, 08:37am Nepal time)."
+ts_symbol_plot(ts, "net")
+```
+
+### Interpretation
+
+* **Decreases along the flood path (Trishuli Bazar, Syaphru).** These are the places the flood reached first, and they show how long the disruption lasted.
+  * **Trishuli Bazar:** the deepest departure from baseline was `r fmt(tsr("Trishuli Bazar")$peak_net)` users `r dir_word(tsr("Trishuli Bazar")$peak_net)` than baseline (`r sgn_pct(tsr("Trishuli Bazar")$peak_pct)`) at `r tsr("Trishuli Bazar")$peak_lab`. In the latest window it was `r fmt(tsr("Trishuli Bazar")$last_net)` `r dir_word(tsr("Trishuli Bazar")$last_net)` (`r sgn_pct(tsr("Trishuli Bazar")$last_pct)`), from baseline.
+  * **Syaphru:** the deepest departure was `r fmt(tsr("Syaphru")$peak_net)` users `r dir_word(tsr("Syaphru")$peak_net)` than baseline (`r sgn_pct(tsr("Syaphru")$peak_pct)`) at `r tsr("Syaphru")$peak_lab`. In the latest window it was `r fmt(tsr("Syaphru")$last_net)` `r dir_word(tsr("Syaphru")$last_net)` (`r sgn_pct(tsr("Syaphru")$last_pct)`), from baseline.
+* **Possible explanations for the decreases include:**
+  * Evacuation or displacement out of the valley.
+  * Loss of electricity or mobile service after the flood damaged hydropower plants, bridges and roads along the corridor.
+  * People who died or went missing along the corridor, who no longer appear as users.
+* **Increases far from the flood path (Hetauda, Bharatpur, Kathmandu).** These larger towns show how activity redistributed.
+  * **Hetauda:** the largest departure was `r fmt(tsr("Hetauda")$peak_net)` users `r dir_word(tsr("Hetauda")$peak_net)` than baseline (`r sgn_pct(tsr("Hetauda")$peak_pct)`) at `r tsr("Hetauda")$peak_lab`; in the latest window it was `r fmt(tsr("Hetauda")$last_net)` `r dir_word(tsr("Hetauda")$last_net)` (`r sgn_pct(tsr("Hetauda")$last_pct)`).
+  * **Bharatpur:** the largest departure was `r fmt(tsr("Bharatpur")$peak_net)` users `r dir_word(tsr("Bharatpur")$peak_net)` than baseline (`r sgn_pct(tsr("Bharatpur")$peak_pct)`) at `r tsr("Bharatpur")$peak_lab`; in the latest window it was `r fmt(tsr("Bharatpur")$last_net)` `r dir_word(tsr("Bharatpur")$last_net)` (`r sgn_pct(tsr("Bharatpur")$last_pct)`).
+  * **Kathmandu:** the largest departure was `r fmt(tsr("Kathmandu")$peak_net)` users `r dir_word(tsr("Kathmandu")$peak_net)` than baseline (`r sgn_pct(tsr("Kathmandu")$peak_pct)`) at `r tsr("Kathmandu")$peak_lab`; in the latest window it was `r fmt(tsr("Kathmandu")$last_net)` `r dir_word(tsr("Kathmandu")$last_net)` (`r sgn_pct(tsr("Kathmandu")$last_pct)`).
+* **Possible explanations for the increases include:**
+  * People relocating or sheltering with relatives in larger towns.
+  * Relief, rescue and recovery staging in hubs such as Kathmandu.
+  * People travelling through these towns on the main roads out of the affected area.
+* **What the time series measure.** These series indicate changes in the *spatial distribution of Facebook users with Location Services activated*, not direct counts of evacuees or residents. A decline can reflect movement out of an area or loss of power or cell service, and these data cannot tell the two apart. The sharp rises and falls from window to window partly reflect day–night patterns in app use and connectivity, so read the overall path across days rather than any single window.
+
+{{< pagebreak >}}
+
+## Appendix {#appendix}
+
+This report summarizes Facebook user population data by Meta for **`r first_label` through `r latest_label`** to help understand where user population change is concentrated around the glacier outburst flood and **whether** it is consistent with flood impact. It is a decision-support supplement, not a headcount: every figure reflects Facebook users with Location Services on, not the whole population (see [Data caveats](#data-description)).
+
+### Data description {#data-description}
+
+We use Meta's **Facebook Population During Crisis** data `(#link(<ref-meta>)[Meta, 2026])`{=typst}, which uses location activity from Facebook users (with **Location Services on**) to estimate how user population shifts during a crisis. The data represent **Facebook app users**, not everyone in the area, hence "users." The dataset compares user counts near the disaster-hit area with pre-crisis behavior. There are two granularities: fixed **8-hour windows** (stamped in Pacific Time and converted to Nepal time here) and **Bing tiles** (level 14, about 2.2 km or 1.3 mi squares at Nepal's latitude). For privacy, a tile is shown as NA / gray when either the crisis or the baseline count is under 10 users. Gray means "one side was below threshold" (not "no change" or "fewer than 10 people total"). Two signals are used: the **difference from a pre-crisis baseline** for the same time of day and day of week (a 90-day baseline), and **raw user counts** at window *T*.
+
+Maps use terrain from AWS Terrain Tiles via elevatr `(#link(<ref-elev>)[Hollister & others, 2026])`{=typst}, rivers and roads from OpenStreetMap `(#link(<ref-osm>)[OpenStreetMap contributors, 2026])`{=typst}, basemap tiles via maptiles `(#link(<ref-mapt>)[Giraud, 2026])`{=typst} and satellite imagery from NASA GIBS `(#link(<ref-nasa>)[NASA, 2026])`{=typst}.
+
+The maps in this report therefore show windows from `r first_label` to `r latest_label`. For the place-level time series ([Section 3](#time-series)), each place is represented by a box of ±0.1° of latitude and longitude around its centre point (about 22 × 20 km).
+
+::: {.callout-warning title="Data caveats" appearance="simple"}
+- **Sample bias.** The data cover only Facebook users with Location Services turned on.
+- **Data intervals.** Population data are aggregated into 8-hour windows, with up to about 8 hours of delay.
+- **Tile size.** Tiles are about 2.2 km (1.3 mi) on a side at Nepal's latitude, neighborhood-scale, not address-level.
+- **Privacy controls.** A tile is NA / gray when the crisis or baseline count is under 10 (both under 10 means the row is dropped). Suppressed or missing tiles should not be interpreted as zero population change.
+- **Baselines.** Population data use a 90-day baseline before the crisis. Differences are relative to that baseline, not direct evacuation counts.
+- **Evacuation vs. connectivity.** A tile emptying could mean people left or that power or cell service dropped, which is plausible in flood-affected, mountainous terrain.
+- **Terrain.** Valley and mountain geography can concentrate both movement and signal loss in a few tiles; read the contour lines when comparing areas.
+- **Who is under-counted.** The signal skews toward mobile, connected, vehicle-owning residents and may under-capture people with mobility limits, no vehicle, or no transit option.
+- **Users ≠ people ≠ vehicles.** Facebook-user counts are not direct counts of residents, evacuees, vehicles, or shelter demand, and are not a road-traffic count.
+:::
+
+{{< pagebreak >}}
+
+```{=typst}
+#set figure(placement: none)
+```
+
+### Percentage change relative to baseline
+
+Net counts depend on town size: a change of a few hundred users is small for Kathmandu but large for Syaphru. The percentage change (net change divided by the town's own baseline users in the same box) shows how large the disruption was relative to its usual activity (@fig-pct at three evenly spaced windows, @fig-ts-pct at every window). See @tbl-pop for the population of each town.
+
+* **Reading the percentages.** A percentage is relative to a place's own 90-day baseline (same time of the day and same day of the week), so a small town can show a large percentage from a small number of users, and tiles below the privacy threshold are excluded from both the numerator and the baseline. Read the percentages together with the net counts in [Section 3](#time-series) (see @fig-ts-all).
+
+```{r}
+#| label: fig-pct
+#| fig-width: 7.3
+#| fig-height: 3.0
+#| out-width: "100%"
+#| fig-cap: "Percentage change in Facebook users relative to the 90-day baseline for each town at three evenly spaced windows (net change divided by baseline users). Times are Nepal time."
+ggplot(pct_pick, aes(place, pct, fill = window)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  geom_text(aes(label = sprintf("%+.0f%%", pct), vjust = if_else(pct >= 0, -0.3, 1.3)),
+            position = position_dodge(width = 0.8), size = 2.3) +
+  scale_fill_brewer(palette = "Blues", name = NULL) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1),
+                     expand = expansion(mult = c(0.12, 0.12))) +
+  labs(x = NULL, y = "Change vs. baseline (%)") +
+  theme_minimal(base_size = 8) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+        legend.position = "bottom")
+```
+
+```{r}
+#| label: fig-ts-pct
+#| fig-width: 7.3
+#| fig-height: 3.4
+#| out-width: "100%"
+#| fig-cap: "Time series of the percentage change in Facebook users relative to baseline, all towns on one graph, by 8-hour window. The dashed orange line marks the outburst (26 August, 08:37am Nepal time)."
+ts_symbol_plot(ts, "pct")
+```
+
+{{< pagebreak >}}
+
+### Net change by place
+
+Each place in its own panel with its own y axis, so the shape of each series is easy to read (the one-graph version is @fig-ts-all in [Section 3](#time-series)).
+
+```{r}
+#| label: fig-ts
+#| fig-width: 7.3
+#| fig-height: 3.2
+#| out-width: "100%"
+#| fig-cap: "Net change in users (crisis minus baseline), by data window. Every tick is one 8-hour window and each panel has its own y axis. The dashed orange line marks the outburst (26 August, 08:37am Nepal time)."
+ts_symbol_plot(ts, "net", facet = TRUE, free_y = TRUE)
+```
+
+### Difference map with terrain features
+
+The same maps as @fig-diff-sat with contours, rivers and major roads shown.
+
+```{r}
+#| label: fig-diff
+#| fig-width: 7.3
+#| fig-height: 3.9
+#| out-width: "100%"
+#| fig-cap: "Difference (crisis minus baseline) in Facebook users per tile, relative to the pre-crisis 90-day baseline, in the first (left) and latest (right) data windows. Red = fewer users than baseline, green = more, white = no change, gray = not available (privacy threshold). Contours, major rivers and major roads are from OpenStreetMap and terrain data."
+options(flood_panel_width_in = 3.5, flood_label_size = 2.4, flood_title_size = 10)
+((flood_panel(first_ds, first_hour, lat = zoom_lat, lon = zoom_lon) |
+    flood_panel(latest_ds, latest_hour, lat = zoom_lat, lon = zoom_lon)) +
+    patchwork::plot_layout(guides = "collect")) & legend_guides & legend_theme
+```
+
+{{< pagebreak >}}
+
+### Raw user counts
+
+Raw users per tile in the first and latest windows show where users **are**, not where change occurred. Read them next to @fig-diff to separate a large change in a lightly used valley from a small change in a heavily used city. @fig-counts-zoom zooms in on the flood path.
+
+```{r}
+#| label: fig-counts
+#| fig-width: 7.3
+#| fig-height: 3.9
+#| out-width: "100%"
+#| fig-cap: "Raw crisis user counts per tile in the first (left) and latest (right) windows."
+options(flood_panel_width_in = 3.3, flood_label_size = 2.4, flood_title_size = 10)
+((flood_panel(first_ds, first_hour, metric = "crisis", lat = zoom_lat, lon = zoom_lon, zoom = 7) |
+    flood_panel(latest_ds, latest_hour, metric = "crisis", lat = zoom_lat, lon = zoom_lon, zoom = 7)) +
+    patchwork::plot_layout(guides = "collect")) & legend_guides & legend_theme
+```
+
+```{r}
+#| label: fig-counts-zoom
+#| fig-width: 7.3
+#| fig-height: 3.6
+#| out-width: "100%"
+#| fig-cap: "Zoomed-in view of @fig-counts on the flood path (glacier outburst site, Syaphru, Trishuli Bazar and the northern Kathmandu valley): raw crisis user counts per tile in the first (left) and latest (right) windows."
+# same maps as Figure 8, cropped to the northern part (limits in lon/lat -> Web Mercator)
+zoom_box <- sf::st_bbox(c(xmin = 84.70, xmax = 85.85, ymin = 27.60, ymax = 28.38), crs = sf::st_crs(4326)) |>
+  sf::st_as_sfc() |> sf::st_transform(3857) |> sf::st_bbox()
+crop_zoom <- function(p) p + ggplot2::coord_sf(crs = sf::st_crs(3857),
+                                              xlim = c(zoom_box[["xmin"]], zoom_box[["xmax"]]),
+                                              ylim = c(zoom_box[["ymin"]], zoom_box[["ymax"]]),
+                                              expand = FALSE)
+options(flood_panel_width_in = 3.3, flood_label_size = 2.4, flood_title_size = 10)
+((crop_zoom(flood_panel(first_ds, first_hour, metric = "crisis", zoom = 7)) |
+    crop_zoom(flood_panel(latest_ds, latest_hour, metric = "crisis", zoom = 7))) +
+    patchwork::plot_layout(guides = "collect")) & legend_guides & legend_theme
+```
+
+{{< pagebreak >}}
+
+### Satellite view before and after
+
+```{r}
+#| label: fig-sat
+#| fig-width: 7.3
+#| fig-height: 4.1
+#| out-width: "100%"
+#| fig-cap: "Satellite imagery of the flood path before (left) and after (right) the glacier outburst. Imagery: NASA GIBS, Harmonized Landsat Sentinel-2 (HLS)."
+source("5_satellite_before_after.R", local = TRUE)
+fig_sat & ggplot2::coord_sf(xlim = c(85.0, 85.65), ylim = c(27.8, 28.4),
+                            default_crs = sf::st_crs(4326), expand = FALSE) &
+  ggplot2::theme(plot.margin = ggplot2::margin(2, 4, 2, 4))
+```
+
+True-colour satellite imagery of the flood path before (left) and after (right) the glacier collapse of 26 August 2026. Each panel shows the closest clear image the search found, and its acquisition date is in the panel title. The right-hand image is the latest post-disaster image, captured by Sentinel-2. Monsoon cloud cover can obscure the valley, and the red cross marks the outburst site.
+
+{{< pagebreak >}}
+
+## Bibliography
+
+Sources are cited in the text by the short name in brackets, for example (ESA, 2026); each citation links here.
+
+::: {#ref-cbs}
+**CBS, 2021.** Central Bureau of Statistics, Nepal. (2021). *National Population and Housing Census 2021* (via citypopulation.de; excludes institutional population). https://www.citypopulation.de/en/nepal/
+:::
+
+::: {#ref-clash}
+**CLaSH, 2026.** Center for Land Surface Hazards. (2026). *August 2026 Nepal Trishuli Flood* [StoryMap]. https://storymaps.arcgis.com/stories/f2b2425eac544929a7d18f4c90b41d66
+:::
+
+::: {#ref-esa}
+**ESA, 2026.** European Space Agency. (2026, August 31). *Nepal glacier collapse and flood – before and after*. https://www.esa.int/ESA_Multimedia/Images/2026/08/Nepal_glacier_collapse_and_flood_before_and_after
+:::
+
+::: {#ref-mapt}
+**Giraud, 2026.** Giraud, T. (2026). *maptiles: Download, display and compose map tiles* (R package). https://cran.r-project.org/package=maptiles
+:::
+
+::: {#ref-elev}
+**Hollister & others, 2026.** Hollister, J., & others. (2026). *elevatr: Access elevation data from various APIs* (R package; terrain from AWS Terrain Tiles). https://cran.r-project.org/package=elevatr
+:::
+
+::: {#ref-kp}
+**Kathmandu Post, 2026.** Post Report. (2026, September 1). 1.6 million affected by Bhotekoshi floods, says government report. *The Kathmandu Post*. https://kathmandupost.com/national/2026/09/01/1-6-million-affected-by-bhotekoshi-floods-says-government-report
+:::
+
+::: {#ref-meta}
+**Meta, 2026.** Meta. (2026). *Facebook Population During Crisis* [Data set]. Meta Data for Good. https://dataforgood.facebook.com/
+:::
+
+::: {#ref-nasa}
+**NASA, 2026.** NASA. (2026). *Global Imagery Browse Services (GIBS): Harmonized Landsat Sentinel-2 (HLS)*. https://earthdata.nasa.gov/gibs
+:::
+
+::: {#ref-osm}
+**OpenStreetMap contributors, 2026.** OpenStreetMap contributors. (2026). *OpenStreetMap* (rivers and roads). https://www.openstreetmap.org/
+:::
+
+::: {#ref-time}
+**TIME, 2026.** Awale, S. (2026, September 1). In Nepal's tragedy, a warning for a warming world. *TIME*. https://time.com/article/2026/09/01/flood-deaths-trishuli-tibet-himalayas-china-nepal/
+:::
+
+::: {#ref-wiki}
+**Wikipedia, 2026.** Wikipedia. (2026). *2026 Nepal–Tibet floods* (casualty figures as of 3 December 2026, citing BBC and CNN). https://en.wikipedia.org/wiki/2026_Nepal%E2%80%93Tibet_floods
+:::
+
+Casualty counts are provisional and differ between sources.
